@@ -1,3 +1,2 @@
-pefile
-zstandard
 pacdb
+pefile

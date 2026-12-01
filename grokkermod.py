@@ -1,185 +1,510 @@
-import concurrent.futures
-import os
-import pefile
-import tarfile
-import threading
-import zstandard
+from __future__ import annotations
 
-from contextlib import contextmanager, closing
+import concurrent.futures
+import http.client
+import os
+import random
+import sys
+import tarfile
+import tempfile
+import threading
+import time
+import urllib.error
+from collections.abc import Mapping
+from contextlib import closing, contextmanager
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from urllib.parse import urlparse
 from urllib.request import urlopen
 
-_tls = threading.local()
+import pacdb
+import pefile
+from compression.zstd import ZstdError
+
+_pefile_lock = threading.Lock()
+_pefile_refcount = 0
+_pefile_orig_max_import_symbols: int | None = None
+
+DEFAULT_MAX_WORKERS = 8
+DEFAULT_TIMEOUT = 30
+DEFAULT_DOWNLOAD_RETRIES = 4
+DEFAULT_TAR_RETRIES = 3
+DOWNLOAD_CHUNK_SIZE = 256 * 1024
+
+RETRYABLE_HTTP_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
+ARCHIVE_ERRORS = (tarfile.TarError, ZstdError, EOFError)
+REPO_OPEN_ERRORS = (
+    OSError,
+    http.client.HTTPException,
+    KeyError,
+    ValueError,
+    *ARCHIVE_ERRORS,
+)
 
 # python uses .pyd for extensions, ruby uses .so, and octave uses .oct
 PE_FILE_EXTENSIONS = frozenset((".dll", ".exe", ".pyd", ".so", ".oct"))
 
 
+class PackageGrokError(RuntimeError):
+    pass
+
+
+class IncompleteDownloadError(OSError):
+    pass
+
+
+@dataclass
+class PackageFailure:
+    package: str
+    reason: str
+
+
+def _backoff_delay(attempt: int, base: float = 1.0) -> float:
+    return base * (2 ** (attempt - 1)) + random.uniform(0, 0.5)
+
+
+def _escape_gha_data(value: str) -> str:
+    return value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+def _format_exception(exc: BaseException) -> str:
+    if isinstance(exc, (PackageGrokError, IncompleteDownloadError)):
+        return str(exc)
+    if isinstance(exc, urllib.error.HTTPError):
+        return f"HTTP {exc.code} {exc.reason}"
+    if isinstance(exc, urllib.error.URLError):
+        return str(exc.reason)
+    msg = str(exc)
+    return f"{type(exc).__name__}: {msg}" if msg else type(exc).__name__
+
+
+def _is_retryable_error(exc: BaseException) -> bool:
+    if isinstance(exc, urllib.error.HTTPError):
+        return exc.code in RETRYABLE_HTTP_STATUSES
+    return isinstance(
+        exc,
+        (
+            IncompleteDownloadError,
+            urllib.error.URLError,
+            http.client.HTTPException,
+            TimeoutError,
+            OSError,
+        ),
+    )
+
+
+def _is_pe_filename(filename: str) -> bool:
+    return PurePosixPath(filename).suffix.lower() in PE_FILE_EXTENSIONS
+
+
+def emit_error(message: str) -> None:
+    print(f"ERROR: {message}", file=sys.stderr)
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        print(f"::error::{_escape_gha_data(message)}")
+
+
 @contextmanager
-def open_zstd_supporting_tar(name, fileobj):
-    # HACK: please, Python, support zst with |* in tarfile
-    # could probably check for magic, but would have to have a stream wrapper
-    # like tarfile already has to "put back" the magic bytes
-    if str(name).endswith(".zst"):
-        if not hasattr(_tls, 'zdctx'):
-            _tls.zdctx = zstandard.ZstdDecompressor()
-        with _tls.zdctx.stream_reader(fileobj, closefd=False) as zstream, \
-             tarfile.open(fileobj=zstream, mode="r|") as tar:
-            yield tar
-    else:
-        with tarfile.open(fileobj=fileobj, mode="r|*") as tar:
-            yield tar
+def download_to_tempfile(
+    url: str,
+    *,
+    retries: int = DEFAULT_DOWNLOAD_RETRIES,
+    timeout: int = DEFAULT_TIMEOUT,
+    backoff: float = 1.0,
+):
+    for attempt in range(1, retries + 1):
+        with tempfile.TemporaryFile() as tmp:
+            try:
+                with urlopen(url, timeout=timeout) as resp:
+                    content_length_hdr = (
+                        None
+                        if resp.headers.get("Content-Encoding")
+                        else resp.headers.get("Content-Length")
+                    )
+                    expected_size = (
+                        int(content_length_hdr)
+                        if content_length_hdr and content_length_hdr.isdigit()
+                        else None
+                    )
+
+                    bytes_read = 0
+                    while chunk := resp.read(DOWNLOAD_CHUNK_SIZE):
+                        tmp.write(chunk)
+                        bytes_read += len(chunk)
+
+                if expected_size is not None and bytes_read != expected_size:
+                    raise IncompleteDownloadError(
+                        f"download truncated: got {bytes_read}/{expected_size} bytes"
+                    )
+                if bytes_read == 0:
+                    raise IncompleteDownloadError("empty response body")
+
+                tmp.seek(0)
+            except (OSError, http.client.HTTPException) as exc:
+                if attempt >= retries or not _is_retryable_error(exc):
+                    suffix = f" (after {attempt} attempts)" if attempt > 1 else ""
+                    raise PackageGrokError(f"{_format_exception(exc)}{suffix}") from exc
+            else:
+                yield tmp
+                return
+
+        time.sleep(_backoff_delay(attempt, backoff))
+
+
+def _open_url(
+    url: str,
+    *,
+    retries: int = DEFAULT_DOWNLOAD_RETRIES,
+    timeout: int = DEFAULT_TIMEOUT,
+):
+    if urlparse(url).scheme in ("http", "https"):
+        return download_to_tempfile(url, retries=retries, timeout=timeout)
+    try:
+        return urlopen(url)
+    except (urllib.error.URLError, OSError) as exc:
+        raise PackageGrokError(_format_exception(exc)) from exc
+
+
+def open_repo(
+    repo_name: str,
+    local_mirror: str | os.PathLike[str] | None = None,
+) -> tuple[pacdb.Database, Path | None]:
+    resolved_mirror: Path | None = None
+    try:
+        if local_mirror is not None:
+            base = Path(local_mirror).resolve()
+            if repo_name == "msys":
+                resolved_mirror = base / repo_name / "x86_64"
+            else:
+                resolved_mirror = base / "mingw" / repo_name
+            repo = pacdb.Database(
+                repo_name,
+                filename=str(resolved_mirror / f"{repo_name}.files"),
+            )
+        elif repo_name == "msys":
+            repo = pacdb.msys_db_by_arch("x86_64", "files")
+        else:
+            repo = pacdb.mingw_db_by_name(repo_name, "files")
+    except REPO_OPEN_ERRORS as exc:
+        raise PackageGrokError(_format_exception(exc)) from exc
+    return repo, resolved_mirror
+
+
+def report_failures(failures: list[PackageFailure]) -> None:
+    if not failures:
+        return
+
+    is_gha = os.environ.get("GITHUB_ACTIONS") == "true"
+    sorted_failures = sorted(failures, key=lambda f: f.package)
+
+    print(
+        f"\nFailed to grok {len(sorted_failures)} package(s):",
+        file=sys.stderr,
+    )
+    for failure in sorted_failures:
+        print(f"  - {failure.package}: {failure.reason}", file=sys.stderr)
+        if is_gha:
+            msg = _escape_gha_data(
+                f"Failed to grok {failure.package}: {failure.reason}"
+            )
+            print(f"::error::{msg}")
 
 
 @contextmanager
 def pefile_set_max_import_symbols(max_symbols: int):
-    # Since pefile uses global state for this, and we don't want to mess with it
-    # for the rest of the program, we'll use a context manager to temporarily
-    # bump the value.
-    old = pefile.MAX_IMPORT_SYMBOLS
-    pefile.MAX_IMPORT_SYMBOLS = max_symbols
+    # Thread-safe reference-counted bump for pefile's module-global limit.
+    global _pefile_refcount, _pefile_orig_max_import_symbols
+    with _pefile_lock:
+        if _pefile_refcount == 0:
+            _pefile_orig_max_import_symbols = pefile.MAX_IMPORT_SYMBOLS
+        pefile.MAX_IMPORT_SYMBOLS = max(pefile.MAX_IMPORT_SYMBOLS, max_symbols)  # ty: ignore[invalid-assignment]
+        _pefile_refcount += 1
     try:
         yield
     finally:
-        pefile.MAX_IMPORT_SYMBOLS = old
+        with _pefile_lock:
+            _pefile_refcount -= 1
+            if _pefile_refcount == 0 and _pefile_orig_max_import_symbols is not None:
+                pefile.MAX_IMPORT_SYMBOLS = _pefile_orig_max_import_symbols  # ty: ignore[invalid-assignment]
 
 
-class ProblematicImportSearcher(object):
-    def __init__(self, problem_dll_symbols, local_mirror=None, artifacts=None):
-        super(ProblematicImportSearcher, self).__init__()
+def _emit_pe_warnings(member_name: str, pe: pefile.PE, verbose: int) -> None:
+    if verbose < 2:
+        return
+    warnings = pe.get_warnings()
+    if warnings:
+        lines = [f"Warnings for {member_name}:"]
+        lines.extend(f"  > {w}" for w in warnings)
+        print("\n".join(lines), file=sys.stderr)
+
+
+class ProblematicImportSearcher:
+    def __init__(
+        self,
+        problem_dll_symbols,
+        local_mirror: str | os.PathLike[str] | None = None,
+        artifacts: Mapping[str, str | os.PathLike[str]] | None = None,
+        verbose: int = 0,
+    ):
         self.problem_dlls = problem_dll_symbols
-        self.local_mirror = local_mirror
-        self.artifacts = artifacts
+        self.local_mirror = Path(local_mirror) if local_mirror is not None else None
+        self.artifacts = (
+            {k: Path(v) for k, v in artifacts.items()} if artifacts else None
+        )
+        self.verbose = verbose
+
+    def _is_remote(self, pkg) -> bool:
+        if self.artifacts and pkg.name in self.artifacts:
+            return False
+        return self.local_mirror is None
 
     def _open_package(self, pkg):
         if self.artifacts and pkg.name in self.artifacts:
-            return open(self.artifacts[pkg.name], "rb")
-        if self.local_mirror:
-            localfile = os.path.join(self.local_mirror, pkg.filename)
-            return open(localfile, "rb")
-        else:
-            return urlopen("{}/{}".format(pkg.db.url, pkg.filename))
+            return self.artifacts[pkg.name].open("rb")
+        if self.local_mirror is not None:
+            return (self.local_mirror / pkg.filename).open("rb")
+        return download_to_tempfile(f"{pkg.db.url}/{pkg.filename}")
 
-    def __call__(self, pkg):
-        try:
-            if not any(os.path.splitext(f)[-1] in PE_FILE_EXTENSIONS for f in pkg.files):
-                return None
-            filename = self.artifacts.get(pkg.name, pkg.filename) if self.artifacts else pkg.filename
-            with self._open_package(pkg) as pkgfile, \
-                 open_zstd_supporting_tar(filename, pkgfile) as tar:
-                for entry in tar:
-                    if not entry.isreg() or os.path.splitext(entry.name)[-1] not in PE_FILE_EXTENSIONS:
-                        continue
+    def _scan_package(self, pkg):
+        with (
+            self._open_package(pkg) as pkgfile,
+            tarfile.open(fileobj=pkgfile, mode="r|*") as tar,
+        ):
+            for entry in tar:
+                if not entry.isreg() or not _is_pe_filename(entry.name):
+                    continue
 
-                    try:
-                        with tar.extractfile(entry) as infofile, \
-                             closing(pefile.PE(data=infofile.read(), fast_load=True, max_symbol_exports=0x10000)) as pe:
+                extracted = tar.extractfile(entry)
+                if extracted is None:
+                    continue
 
-                            with pefile_set_max_import_symbols(0x10000):
-                                pe.parse_data_directories(directories=[
-                                    pefile.DIRECTORY_ENTRY['IMAGE_DIRECTORY_ENTRY_IMPORT']
-                                ])
+                try:
+                    with (
+                        extracted as infofile,
+                        closing(
+                            pefile.PE(
+                                data=infofile.read(),
+                                fast_load=True,
+                                max_symbol_exports=0x10000,
+                            )
+                        ) as pe,
+                    ):
+                        with pefile_set_max_import_symbols(0x10000):
+                            pe.parse_data_directories(
+                                directories=[
+                                    pefile.DIRECTORY_ENTRY[
+                                        "IMAGE_DIRECTORY_ENTRY_IMPORT"
+                                    ]
+                                ]
+                            )
 
-                            if len(pe.get_warnings()) > 0:
-                                print(f"Warnings for {entry.name}:")
-                                pe.show_warnings()
+                        _emit_pe_warnings(entry.name, pe, self.verbose)
 
-                            for entry in pe.DIRECTORY_ENTRY_IMPORT:
-                                problem_symbols = self.problem_dlls.get(entry.dll.lower(), None)
-                                if problem_symbols is not None:
-                                    if not problem_symbols:
+                        for imp_entry in getattr(pe, "DIRECTORY_ENTRY_IMPORT", ()):
+                            problem_symbols = self.problem_dlls.get(
+                                imp_entry.dll.lower()
+                            )
+                            if problem_symbols is not None:
+                                if not problem_symbols:
+                                    return pkg
+                                for imp in imp_entry.imports:
+                                    if (
+                                        imp.name is not None
+                                        and imp.name in problem_symbols
+                                    ):
                                         return pkg
-                                    for imp in entry.imports:
-                                        if imp.name in problem_symbols:
-                                            return pkg
-                    except pefile.PEFormatError:
-                        continue
-        except Exception:
-            raise RuntimeError(f"Failed to grok package {pkg.name}")
+                except pefile.PEFormatError:
+                    continue
 
         return None
 
+    def __call__(self, pkg):
+        is_artifact = bool(self.artifacts and pkg.name in self.artifacts)
+        if not is_artifact and not any(_is_pe_filename(f) for f in pkg.files):
+            return None
 
-def grok_dependency_tree(repo, package, package_handler):
-    with concurrent.futures.ThreadPoolExecutor(20) as executor:
-        makedepend={}
-        done={}
-        if isinstance(package, str):
-            todo=set((package,))
-        else:
-            todo=set(package)
+        attempts = DEFAULT_TAR_RETRIES if self._is_remote(pkg) else 1
+
+        for attempt in range(1, attempts + 1):
+            try:
+                return self._scan_package(pkg)
+            except ARCHIVE_ERRORS as exc:
+                if attempt < attempts:
+                    time.sleep(_backoff_delay(attempt))
+                    continue
+                suffix = f" (after {attempt} attempts)" if attempt > 1 else ""
+                raise PackageGrokError(
+                    f"corrupt/truncated archive: {exc}{suffix}"
+                ) from exc
+
+
+def grok_dependency_tree(
+    repo,
+    package,
+    package_handler,
+    *,
+    failures: list[PackageFailure] | None = None,
+    max_workers: int = DEFAULT_MAX_WORKERS,
+):
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
+        makedepend = {}
+        done = {}
+        future_to_pkg = {}
+
+        todo = {package} if isinstance(package, str) else set(package)
 
         # Check packages that immediately makedepend on the given package
         # https://github.com/jeremyd2019/package-grokker/issues/6
-        for pkgname in todo:
-            for rdep in repo.get_pkg(pkgname).compute_rdepends('makedepends'):
+        for pkgname in list(todo):
+            pkg = repo.get_pkg(pkgname)
+            if pkg is None:
+                msg = "package not found in sync database"
+                if failures is not None:
+                    failures.append(PackageFailure(pkgname, msg))
+                    todo.discard(pkgname)
+                    continue
+                raise PackageGrokError(f"{pkgname}: {msg}")
+
+            for rdep in pkg.compute_rdepends("makedepends"):
                 if rdep not in makedepend:
-                    makedepend[rdep] = executor.submit(package_handler, repo.get_pkg(rdep))
+                    rdep_pkg = repo.get_pkg(rdep)
+                    if rdep_pkg is not None:
+                        fut = executor.submit(package_handler, rdep_pkg)
+                        makedepend[rdep] = fut
+                        future_to_pkg[fut] = rdep
 
         while todo:
-            more=set()
+            more = set()
             for pkgname in todo:
                 pkg = repo.get_pkg(pkgname)
-                more.update(rdep for rdep in pkg.compute_requiredby() if rdep not in done and rdep not in todo)
+                if pkg is None:
+                    continue
+                more.update(
+                    rdep
+                    for rdep in pkg.compute_requiredby()
+                    if rdep not in done and rdep not in todo
+                )
                 if pkgname in makedepend:
-                    done[pkgname] = makedepend[pkgname]
-                    del makedepend[pkgname]
+                    done[pkgname] = makedepend.pop(pkgname)
                 else:
-                    done[pkgname] = executor.submit(package_handler, pkg)
+                    fut = executor.submit(package_handler, pkg)
+                    done[pkgname] = fut
+                    future_to_pkg[fut] = pkgname
             todo = more
 
         del repo
 
+        seen_bases: set[str] = set()
         futures = set(done.values())
         futures.update(makedepend.values())
         for future in concurrent.futures.as_completed(futures):
-            result = future.result()
-            if result is not None:
+            try:
+                result = future.result()
+            except Exception as exc:
+                pkgname = future_to_pkg[future]
+                reason = _format_exception(exc)
+                if failures is not None:
+                    failures.append(PackageFailure(pkgname, reason))
+                    continue
+                raise PackageGrokError(
+                    f"Failed to grok package {pkgname}: {reason}"
+                ) from exc
+            if result is not None and result.base not in seen_bases:
+                seen_bases.add(result.base)
                 yield result.base
 
-def exports_for_package(name, fileobj):
-    try:
-        package_exports = {}
-        with open_zstd_supporting_tar(name, fileobj) as tar:
-            for entry in tar:
-                if not entry.isreg() or os.path.splitext(entry.name)[-1] not in PE_FILE_EXTENSIONS:
-                    continue
 
-                try:
-                    with tar.extractfile(entry) as infofile, \
-                         closing(pefile.PE(data=infofile.read(), fast_load=True, max_symbol_exports=0x10000)) as pe:
-                        pe.parse_data_directories(directories=[
-                            pefile.DIRECTORY_ENTRY['IMAGE_DIRECTORY_ENTRY_EXPORT']
-                        ])
+def exports_for_package(fileobj, *, verbose: int = 0):
+    package_exports = {}
+    with tarfile.open(fileobj=fileobj, mode="r|*") as tar:
+        for entry in tar:
+            if not entry.isreg() or not _is_pe_filename(entry.name):
+                continue
 
-                        if len(pe.get_warnings()) > 0:
-                            print(f"Warnings for {entry.name}:")
-                            pe.show_warnings()
+            extracted = tar.extractfile(entry)
+            if extracted is None:
+                continue
 
-                        # assume we don't need to worry about ordinal-only exports
-                        if hasattr(pe, 'DIRECTORY_ENTRY_EXPORT'):
-                            package_exports[entry.name] = set(exp.name for exp in pe.DIRECTORY_ENTRY_EXPORT.symbols)
-                        else:
-                            package_exports[entry.name] = set()
-                except pefile.PEFormatError:
-                    continue
-        return package_exports
-    except Exception:
-        raise RuntimeError(f"Failed to get DLL exports from package {name!s}")
+            try:
+                with (
+                    extracted as infofile,
+                    closing(
+                        pefile.PE(
+                            data=infofile.read(),
+                            fast_load=True,
+                            max_symbol_exports=0x10000,
+                        )
+                    ) as pe,
+                ):
+                    pe.parse_data_directories(
+                        directories=[
+                            pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_EXPORT"]
+                        ]
+                    )
 
-def diff_package_exports(url1, url2):
-    with urlopen(url1) as fileobj:
-        exports1 = exports_for_package(os.path.basename(url1), fileobj)
+                    _emit_pe_warnings(entry.name, pe, verbose)
 
-    with urlopen(url2) as fileobj:
-        exports2 = exports_for_package(os.path.basename(url2), fileobj)
+                    # assume we don't need to worry about ordinal-only exports
+                    export_dir = getattr(pe, "DIRECTORY_ENTRY_EXPORT", None)
+                    if export_dir is not None:
+                        package_exports[entry.name] = {
+                            exp.name
+                            for exp in export_dir.symbols
+                            if exp.name is not None
+                        }
+                    else:
+                        package_exports[entry.name] = set()
+            except pefile.PEFormatError:
+                continue
+    return package_exports
 
-    problem_dll_symbols = {}
+
+def _exports_for_url(url: str, *, verbose: int = 0):
+    is_remote = urlparse(url).scheme in ("http", "https")
+    attempts = DEFAULT_TAR_RETRIES if is_remote else 1
+
+    for attempt in range(1, attempts + 1):
+        try:
+            with _open_url(url) as fileobj:
+                return exports_for_package(fileobj, verbose=verbose)
+        except ARCHIVE_ERRORS as exc:
+            if attempt < attempts:
+                time.sleep(_backoff_delay(attempt))
+                continue
+            suffix = f" (after {attempt} attempts)" if attempt > 1 else ""
+            raise PackageGrokError(f"corrupt/truncated archive: {exc}{suffix}") from exc
+
+
+def merge_problem_dll_symbols(
+    target: dict[bytes, set[bytes]],
+    updates: dict[bytes, set[bytes]],
+) -> None:
+    for dll, exports in updates.items():
+        if dll in target:
+            # Empty set means the entire DLL was removed and supersedes symbol lists.
+            if not target[dll] or not exports:
+                target[dll] = set()
+            else:
+                target[dll].update(exports)
+        else:
+            target[dll] = set(exports)
+
+
+def diff_package_exports(
+    url1: str, url2: str, *, verbose: int = 0
+) -> dict[bytes, set[bytes]]:
+    exports1 = _exports_for_url(url1, verbose=verbose)
+    exports2 = _exports_for_url(url2, verbose=verbose)
+
+    problem_dll_symbols: dict[bytes, set[bytes]] = {}
     for dll, exports in exports1.items():
+        dll_key = PurePosixPath(dll).name.encode("ascii", errors="replace").lower()
         if dll not in exports2:
-            problem_dll_symbols[os.path.basename(dll).encode('ascii').lower()] = set()
+            # Ignore removed non-DLL binaries (e.g. CLI .exe) that exported no symbols.
+            if not exports and not dll.lower().endswith(".dll"):
+                continue
+            merge_problem_dll_symbols(problem_dll_symbols, {dll_key: set()})
         else:
             removed = exports - exports2[dll]
             if removed:
-                problem_dll_symbols[os.path.basename(dll).encode('ascii').lower()] = removed
+                merge_problem_dll_symbols(problem_dll_symbols, {dll_key: removed})
     return problem_dll_symbols
-
