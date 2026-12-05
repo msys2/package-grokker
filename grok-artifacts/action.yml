@@ -1,13 +1,19 @@
 name: 'Grok artifacts'
 description: 'Grok MINGW CI artifacts for removed DLLs or symbols required by reverse dependencies'
+
 inputs:
   repo:
-    description: 'sync database to search for reverse dependencies'
+    description: 'Sync database to search for reverse dependencies'
     required: false
     default: 'ucrt64'
   path:
     description: 'Directory containing updated packages to grok'
     required: true
+  fail-on-rebuild:
+    description: 'Emit an error and fail the step when any reverse dependency needs rebuilding'
+    required: false
+    default: 'true'
+
 runs:
   using: 'composite'
   steps:
@@ -20,11 +26,22 @@ runs:
         pip install --retries 5 --timeout 30 -r '${{ github.action_path }}/../requirements.txt'
         deactivate
         echo "::endgroup::"
+
     - name: Grok packages
       shell: bash
       env:
         repo: ${{ inputs.repo }}
         packagepath: ${{ inputs.path }}
+        fail_on_rebuild: ${{ inputs.fail-on-rebuild }}
       run: |
         . grokker_venv/bin/activate
-        python -u '${{ github.action_path }}/../package-update-check.py' -v -e "${repo,,}" artifact_dir "${packagepath}"
+        args=()
+        case "${fail_on_rebuild,,}" in
+          true) ;;
+          false) args+=(--no-fail-on-rebuild) ;;
+          *)
+            echo "::error::Invalid value for fail-on-rebuild: '${fail_on_rebuild}' (expected 'true' or 'false')"
+            exit 1
+            ;;
+        esac
+        python -u '${{ github.action_path }}/../package-update-check.py' "${args[@]}" -v -e "${repo,,}" artifact_dir "${packagepath}"

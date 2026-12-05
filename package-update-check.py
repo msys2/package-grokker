@@ -8,6 +8,8 @@ from pathlib import Path
 
 import grokkermod
 
+REBUILD_ERROR_PREVIEW_LIMIT = 20
+
 
 @contextmanager
 def gha_group(title: str):
@@ -39,7 +41,7 @@ def print_removed_symbols(problem_dll_symbols: dict[bytes, set[bytes]]) -> None:
                 print(f"  {sym.decode('ascii', errors='replace')}")
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Search packages for problematic imports"
     )
@@ -56,6 +58,12 @@ def main() -> int:
         default=0,
         help="output additional information",
     )
+    parser.add_argument(
+        "--fail-on-rebuild",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="emit an error and exit non-zero when reverse dependencies need rebuilding",
+    )
     subparser = parser.add_subparsers(title="subcommands", dest="cmd", required=True)
 
     sub = subparser.add_parser("compare_urls", help="Compare two versions from 2 URLs")
@@ -70,7 +78,7 @@ def main() -> int:
     )
     sub.add_argument("dir", type=Path, help="path to artifact directory")
 
-    options = parser.parse_args()
+    options = parser.parse_args(argv)
 
     try:
         repo, local_mirror = grokkermod.open_repo(options.repo, options.local_mirror)
@@ -146,6 +154,7 @@ def main() -> int:
         with gha_group("Removed DLLs/Symbols"):
             print_removed_symbols(problem_dll_symbols)
 
+    affected_pkgbases: list[str] = []
     if problem_dll_symbols:
         package_handler = grokkermod.ProblematicImportSearcher(
             problem_dll_symbols,
@@ -157,11 +166,27 @@ def main() -> int:
         for pkgbase in grokkermod.grok_dependency_tree(
             repo, packages, package_handler, failures=failures
         ):
+            if options.verbose and not affected_pkgbases:
+                print()
             print(pkgbase)
+            affected_pkgbases.append(pkgbase)
+
+    if affected_pkgbases and options.fail_on_rebuild:
+        shown = ", ".join(affected_pkgbases[:REBUILD_ERROR_PREVIEW_LIMIT])
+        if len(affected_pkgbases) > REBUILD_ERROR_PREVIEW_LIMIT:
+            shown += (
+                f", ... (+{len(affected_pkgbases) - REBUILD_ERROR_PREVIEW_LIMIT} more)"
+            )
+        grokkermod.emit_error(
+            f"{len(affected_pkgbases)} package(s) need rebuilding in '{options.repo}': {shown}"
+        )
 
     if failures:
         grokkermod.report_failures(failures)
         return 1
+
+    if affected_pkgbases and options.fail_on_rebuild:
+        return 2
 
     return 0
 

@@ -28,6 +28,10 @@ Removed non-`.dll` binaries (such as `.exe`, `.pyd`, `.so`, or `.oct`) that expo
     # Required
     path: ''
 
+    # Emit an error annotation and fail the step when any reverse dependency needs rebuilding
+    # Accepted values: 'true', 'false'
+    # Default: 'true'
+    fail-on-rebuild: ''
 ```
 
 ### Common scenario
@@ -64,6 +68,8 @@ jobs:
 > [!TIP]
 > The action runs `package-update-check.py` with `-v`. In GitHub Actions, the removed DLL/symbol listing is automatically collapsed into a `Removed DLLs/Symbols` log group, leaving the list of affected `pkgbase` names directly visible in the step output.
 
+By default, if one or more reverse dependencies need rebuilding, the action emits a `::error::` annotation summarizing affected packages and fails the step with exit status 2. Set `fail-on-rebuild: 'false'` to list affected packages without failing the job.
+
 Per-package download or archive failures do not abort the rest of the scan; all failures are summarized at the end with `::error::` annotations and the step exits with status `1`.
 
 ## CLI Usage
@@ -81,6 +87,7 @@ python package-update-check.py [options] <subcommand> ...
 * `-e`, `--repo` - pacman repository name to search (default: `ucrt64`; e.g. `ucrt64`, `clang64`, `clangarm64`, `msys`)
 * `-l`, `--local-mirror` - root directory of a local MSYS2 mirror (`<mirror>/msys/x86_64` for `msys`, `<mirror>/mingw/<repo>` otherwise)
 * `-v`, `--verbose` - repeatable; `-v` prints removed DLLs and symbols, `-vv` also prints `pefile` parse warnings to `stderr`
+* `--fail-on-rebuild`, `--no-fail-on-rebuild` - emit an error and exit with status 2 when reverse dependencies need rebuilding (enabled by default)
 
 #### Check a directory of built artifacts
 
