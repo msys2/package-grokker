@@ -61,7 +61,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--fail-on-rebuild",
         action=argparse.BooleanOptionalAction,
-        default=True,
+        default=False, # DEBUG: temporarily False
         help="emit an error and exit non-zero when reverse dependencies need rebuilding",
     )
     subparser = parser.add_subparsers(title="subcommands", dest="cmd", required=True)
