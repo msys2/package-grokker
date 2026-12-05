@@ -31,6 +31,7 @@ DEFAULT_DOWNLOAD_RETRIES = 4
 DEFAULT_MAX_DOWNLOAD_TIME = 300.0  # 5 minutes per attempt
 DEFAULT_TAR_RETRIES = 3
 DOWNLOAD_CHUNK_SIZE = 256 * 1024
+TAR_BUFSIZE = 1024 * 1024
 
 RETRYABLE_HTTP_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
 ARCHIVE_ERRORS = (tarfile.TarError, ZstdError, EOFError)
@@ -275,7 +276,7 @@ class ProblematicImportSearcher:
     def _scan_package(self, pkg):
         with (
             self._open_package(pkg) as pkgfile,
-            tarfile.open(fileobj=pkgfile, mode="r|*") as tar,
+            tarfile.open(fileobj=pkgfile, mode="r|*", bufsize=TAR_BUFSIZE) as tar,
         ):
             for entry in tar:
                 if not entry.isreg() or not _is_pe_filename(entry.name):
