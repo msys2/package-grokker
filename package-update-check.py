@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import faulthandler
 import os
 import sys
 from contextlib import contextmanager
@@ -8,6 +9,7 @@ from pathlib import Path
 
 import grokkermod
 
+faulthandler.dump_traceback_later(120, repeat=True, file=sys.stderr)
 REBUILD_ERROR_PREVIEW_LIMIT = 20
 
 
@@ -61,7 +63,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--fail-on-rebuild",
         action=argparse.BooleanOptionalAction,
-        default=False, # DEBUG: temporarily False
+        default=False,  # DEBUG: temporarily False
         help="emit an error and exit non-zero when reverse dependencies need rebuilding",
     )
     subparser = parser.add_subparsers(title="subcommands", dest="cmd", required=True)
