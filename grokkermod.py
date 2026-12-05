@@ -404,8 +404,8 @@ def grok_dependency_tree(
         seen_bases: set[str] = set()
         futures = set(done.values())
         futures.update(makedepend.values())
+        print(f"Scanning {len(futures)} package(s)...", file=sys.stderr) # DEBUG
         for future in concurrent.futures.as_completed(futures):
-            print(f"Scanning {len(futures)} package(s)...", file=sys.stderr) # DEBUG
             try:
                 result = future.result()
             except Exception as exc:
