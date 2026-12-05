@@ -48,7 +48,7 @@ def main(argv: list[str] | None = None) -> int:
         description="Search packages for problematic imports"
     )
     parser.add_argument(
-        "-e", "--repo", default="mingw64", help="pacman repo name to search"
+        "-e", "--repo", default="ucrt64", help="pacman repo name to search"
     )
     parser.add_argument(
         "-l", "--local-mirror", type=Path, help="root directory of local mirror"
