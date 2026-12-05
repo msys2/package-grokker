@@ -28,6 +28,7 @@ _pefile_orig_max_import_symbols: int | None = None
 DEFAULT_MAX_WORKERS = 8
 DEFAULT_TIMEOUT = 30
 DEFAULT_DOWNLOAD_RETRIES = 4
+DEFAULT_MAX_DOWNLOAD_TIME = 300.0  # 5 minutes per attempt
 DEFAULT_TAR_RETRIES = 3
 DOWNLOAD_CHUNK_SIZE = 256 * 1024
 
@@ -109,11 +110,13 @@ def download_to_tempfile(
     *,
     retries: int = DEFAULT_DOWNLOAD_RETRIES,
     timeout: int = DEFAULT_TIMEOUT,
+    max_download_time: float = DEFAULT_MAX_DOWNLOAD_TIME,
     backoff: float = 1.0,
 ):
     for attempt in range(1, retries + 1):
         with tempfile.TemporaryFile() as tmp:
             try:
+                deadline = time.monotonic() + max_download_time
                 with urlopen(url, timeout=timeout) as resp:
                     content_length_hdr = (
                         None
@@ -130,6 +133,11 @@ def download_to_tempfile(
                     while chunk := resp.read(DOWNLOAD_CHUNK_SIZE):
                         tmp.write(chunk)
                         bytes_read += len(chunk)
+                        if time.monotonic() > deadline:
+                            raise IncompleteDownloadError(
+                                f"download timed out after {max_download_time:.0f}s "
+                                f"({bytes_read} bytes read)"
+                            )
 
                 if expected_size is not None and bytes_read != expected_size:
                     raise IncompleteDownloadError(
