@@ -131,6 +131,7 @@ def main(argv: list[str] | None = None) -> int:
                     file=sys.stderr,
                 )
                 continue
+            packages.append(pkgname)
             artifacts[pkgname] = f
 
             if local_mirror is not None:
@@ -149,9 +150,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 continue
 
-            if diff:
-                packages.append(pkgname)
-                grokkermod.merge_problem_dll_symbols(problem_dll_symbols, diff)
+            grokkermod.merge_problem_dll_symbols(problem_dll_symbols, diff)
 
     if options.verbose:
         with gha_group("Removed DLLs/Symbols"):
