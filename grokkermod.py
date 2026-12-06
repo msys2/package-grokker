@@ -426,7 +426,7 @@ def grok_dependency_tree(
 
 def exports_for_package(fileobj, *, verbose: int = 0):
     package_exports = {}
-    with tarfile.open(fileobj=fileobj, mode="r|*") as tar:
+    with _open_tar(fileobj) as tar:
         for entry in tar:
             if not entry.isreg() or not _is_pe_filename(entry.name):
                 continue
