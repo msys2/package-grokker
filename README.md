@@ -153,7 +153,7 @@ python package-grokker.py \
 
 ### Requirements
 
-* Python 3.14+
+* Python 3.15+
 * Dependencies listed in `requirements.txt`
 
 ### Setup
