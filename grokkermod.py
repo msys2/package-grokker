@@ -244,7 +244,7 @@ def _emit_pe_warnings(member_name: str, pe: pefile.PE, verbose: int) -> None:
         lines.extend(f"  > {w}" for w in warnings)
         print("\n".join(lines), file=sys.stderr)
 
-TAR_BUFSIZE = 1024 * 100
+TAR_BUFSIZE = 1024 * 1024
 
 def _open_tar(fileobj) -> tarfile.TarFile:
     if fileobj.seekable():
