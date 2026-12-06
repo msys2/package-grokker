@@ -276,67 +276,81 @@ class ProblematicImportSearcher:
             return (self.local_mirror / pkg.filename).open("rb")
         return download_to_tempfile(f"{pkg.db.url}/{pkg.filename}")
 
-    def _scan_package(self, pkg):
+    def _scan_package(self, pkg, expected_pe_files: set[str] | None = None):
+        remaining = set(expected_pe_files) if expected_pe_files is not None else None
 
         with self._open_package(pkg) as pkgfile, _open_tar(fileobj=pkgfile) as tar:
             for entry in tar:
-                if not entry.isreg() or not _is_pe_filename(entry.name):
-                    continue
+                name = entry.name.removeprefix("./")
+                if remaining is not None:
+                    remaining.discard(name)
 
-                extracted = tar.extractfile(entry)
-                if extracted is None:
-                    continue
+                if entry.isreg() and _is_pe_filename(name):
+                    extracted = tar.extractfile(entry)
+                    if extracted is not None:
+                        try:
+                            with (
+                                extracted as infofile,
+                                closing(
+                                    pefile.PE(
+                                        data=infofile.read(),
+                                        fast_load=True,
+                                        max_symbol_exports=0x10000,
+                                    )
+                                ) as pe,
+                            ):
+                                with pefile_set_max_import_symbols(0x10000):
+                                    pe.parse_data_directories(
+                                        directories=[
+                                            pefile.DIRECTORY_ENTRY[
+                                                "IMAGE_DIRECTORY_ENTRY_IMPORT"
+                                            ]
+                                        ]
+                                    )
 
-                try:
-                    with (
-                        extracted as infofile,
-                        closing(
-                            pefile.PE(
-                                data=infofile.read(),
-                                fast_load=True,
-                                max_symbol_exports=0x10000,
-                            )
-                        ) as pe,
-                    ):
-                        with pefile_set_max_import_symbols(0x10000):
-                            pe.parse_data_directories(
-                                directories=[
-                                    pefile.DIRECTORY_ENTRY[
-                                        "IMAGE_DIRECTORY_ENTRY_IMPORT"
-                                    ]
-                                ]
-                            )
+                                _emit_pe_warnings(entry.name, pe, self.verbose)
 
-                        _emit_pe_warnings(entry.name, pe, self.verbose)
+                                for imp_entry in getattr(
+                                    pe, "DIRECTORY_ENTRY_IMPORT", ()
+                                ):
+                                    problem_symbols = self.problem_dlls.get(
+                                        imp_entry.dll.lower()
+                                    )
+                                    if problem_symbols is not None:
+                                        if not problem_symbols:
+                                            return pkg
+                                        for imp in imp_entry.imports:
+                                            if (
+                                                imp.name is not None
+                                                and imp.name in problem_symbols
+                                            ):
+                                                return pkg
+                        except pefile.PEFormatError:
+                            pass
 
-                        for imp_entry in getattr(pe, "DIRECTORY_ENTRY_IMPORT", ()):
-                            problem_symbols = self.problem_dlls.get(
-                                imp_entry.dll.lower()
-                            )
-                            if problem_symbols is not None:
-                                if not problem_symbols:
-                                    return pkg
-                                for imp in imp_entry.imports:
-                                    if (
-                                        imp.name is not None
-                                        and imp.name in problem_symbols
-                                    ):
-                                        return pkg
-                except pefile.PEFormatError:
-                    continue
+                if remaining is not None and not remaining:
+                    break
 
         return None
 
     def __call__(self, pkg):
         is_artifact = bool(self.artifacts and pkg.name in self.artifacts)
-        if not is_artifact and not any(_is_pe_filename(f) for f in pkg.files):
-            return None
+        expected_pe_files: set[str] | None = None
+
+        if not is_artifact:
+            expected_pe_files = {
+                f.removeprefix("./")
+                for f in pkg.files
+                if not f.endswith("/") and _is_pe_filename(f)
+            }
+            if not expected_pe_files:
+                return None
 
         attempts = DEFAULT_TAR_RETRIES if self._is_remote(pkg) else 1
 
         for attempt in range(1, attempts + 1):
             try:
-                return self._scan_package(pkg)
+                return self._scan_package(pkg, expected_pe_files)
             except ARCHIVE_ERRORS as exc:
                 if attempt < attempts:
                     time.sleep(_backoff_delay(attempt))
