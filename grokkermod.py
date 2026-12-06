@@ -244,6 +244,10 @@ def _emit_pe_warnings(member_name: str, pe: pefile.PE, verbose: int) -> None:
         lines.extend(f"  > {w}" for w in warnings)
         print("\n".join(lines), file=sys.stderr)
 
+def _open_tar(fileobj) -> tarfile.TarFile:
+    if fileobj.seekable():
+        return tarfile.open(fileobj=fileobj, mode="r:*")
+    return tarfile.open(fileobj=fileobj, mode="r|*")
 
 class ProblematicImportSearcher:
     def __init__(
@@ -273,10 +277,8 @@ class ProblematicImportSearcher:
         return download_to_tempfile(f"{pkg.db.url}/{pkg.filename}")
 
     def _scan_package(self, pkg):
-        with (
-            self._open_package(pkg) as pkgfile,
-            tarfile.open(fileobj=pkgfile, mode="r|*") as tar,
-        ):
+
+        with self._open_package(pkg) as pkgfile, _open_tar(fileobj=pkgfile) as tar:
             for entry in tar:
                 if not entry.isreg() or not _is_pe_filename(entry.name):
                     continue
@@ -423,7 +425,7 @@ def grok_dependency_tree(
 
 def exports_for_package(fileobj, *, verbose: int = 0):
     package_exports = {}
-    with tarfile.open(fileobj=fileobj, mode="r|*") as tar:
+    with _open_tar(fileobj) as tar:
         for entry in tar:
             if not entry.isreg() or not _is_pe_filename(entry.name):
                 continue
