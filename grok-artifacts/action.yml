@@ -28,7 +28,7 @@ runs:
         echo "::group::Install stuff"
         python -m venv --system-site-packages grokker_venv
         . grokker_venv/bin/activate
-        pip install --retries 5 --timeout 30 -r '${{ github.action_path }}/../requirements.txt'
+        pip install --retries 5 --timeout 30 '${{ github.action_path }}/..'
         deactivate
         echo "::endgroup::"
 
