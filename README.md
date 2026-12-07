@@ -154,14 +154,33 @@ python package-grokker.py \
 ### Requirements
 
 * Python 3.15+
+* prek 0.6+
 * Dependencies listed in `requirements.txt`
 
-### Setup
+### Setup pre-commit hooks
+
+You can install hooks to automatically run the validation checks:
+
+```shell
+prek install
+```
+
+### Install dependencies
 
 ```shell
 python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
+```
+
+### Basic workflow
+
+```bash
+# Run pre-commit checks for changed files
+prek
+
+# Run all pre-commit checks
+prek --all-files
 ```
 
 ### Tests
