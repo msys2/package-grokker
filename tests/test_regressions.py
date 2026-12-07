@@ -65,14 +65,8 @@ class FakePE:
             self.parse_data_directories()
 
     def parse_data_directories(self, directories=None):
-        want_import = (
-            directories is None
-            or pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"] in directories
-        )
-        want_export = (
-            directories is None
-            or pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_EXPORT"] in directories
-        )
+        want_import = directories is None or pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"] in directories
+        want_export = directories is None or pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_EXPORT"] in directories
 
         if want_import:
             self.DIRECTORY_ENTRY_IMPORT = [
@@ -85,10 +79,7 @@ class FakePE:
 
         if want_export and self._spec["exports"] is not None:
             self.DIRECTORY_ENTRY_EXPORT = SimpleNamespace(
-                symbols=[
-                    SimpleNamespace(name=sym.encode("ascii"))
-                    for sym in self._spec["exports"]
-                ]
+                symbols=[SimpleNamespace(name=sym.encode("ascii")) for sym in self._spec["exports"]]
             )
 
     def show_warnings(self):
@@ -190,11 +181,7 @@ class DiffPackageExportsRegressionTests(unittest.TestCase):
         )
         new_pkg = write_pkg_archive(
             self.tmpdir / "new.pkg.tar.zst",
-            {
-                "mingw64/bin/libfoo-1.dll": make_fake_pe(
-                    exports=["foo_a", "foo_b", "foo_c"]
-                )
-            },
+            {"mingw64/bin/libfoo-1.dll": make_fake_pe(exports=["foo_a", "foo_b", "foo_c"])},
         )
 
         diff = grokkermod.diff_package_exports(old_pkg.as_uri(), new_pkg.as_uri())
@@ -203,11 +190,7 @@ class DiffPackageExportsRegressionTests(unittest.TestCase):
     def test_detects_removed_symbols(self):
         old_pkg = write_pkg_archive(
             self.tmpdir / "old.pkg.tar.zst",
-            {
-                "mingw64/bin/LibFoo-1.dll": make_fake_pe(
-                    exports=["foo_keep", "foo_gone_1", "foo_gone_2"]
-                )
-            },
+            {"mingw64/bin/LibFoo-1.dll": make_fake_pe(exports=["foo_keep", "foo_gone_1", "foo_gone_2"])},
         )
         new_pkg = write_pkg_archive(
             self.tmpdir / "new.pkg.tar.zst",
@@ -292,16 +275,10 @@ class ProblematicImportSearcherRegressionTests(unittest.TestCase):
         assert pkg.filename is not None
         write_pkg_archive(
             self.tmpdir / pkg.filename,
-            {
-                "mingw64/bin/app.exe": make_fake_pe(
-                    imports={"LIBFOO-1.DLL": ["any_symbol"]}
-                )
-            },
+            {"mingw64/bin/app.exe": make_fake_pe(imports={"LIBFOO-1.DLL": ["any_symbol"]})},
         )
 
-        searcher = grokkermod.ProblematicImportSearcher(
-            {b"libfoo-1.dll": set()}, local_mirror=str(self.tmpdir)
-        )
+        searcher = grokkermod.ProblematicImportSearcher({b"libfoo-1.dll": set()}, local_mirror=str(self.tmpdir))
         self.assertIs(searcher(pkg), pkg)
 
     def test_matches_specific_removed_symbol_and_ignores_unrelated_symbols(self):
@@ -311,20 +288,12 @@ class ProblematicImportSearcherRegressionTests(unittest.TestCase):
         assert hit_pkg.filename is not None
         write_pkg_archive(
             self.tmpdir / hit_pkg.filename,
-            {
-                "mingw64/bin/hit.exe": make_fake_pe(
-                    imports={"libfoo-1.dll": ["foo_keep", "foo_removed"]}
-                )
-            },
+            {"mingw64/bin/hit.exe": make_fake_pe(imports={"libfoo-1.dll": ["foo_keep", "foo_removed"]})},
         )
         assert miss_pkg.filename is not None
         write_pkg_archive(
             self.tmpdir / miss_pkg.filename,
-            {
-                "mingw64/bin/miss.exe": make_fake_pe(
-                    imports={"libfoo-1.dll": ["foo_keep"]}
-                )
-            },
+            {"mingw64/bin/miss.exe": make_fake_pe(imports={"libfoo-1.dll": ["foo_keep"]})},
         )
 
         searcher = grokkermod.ProblematicImportSearcher(
@@ -339,9 +308,7 @@ class ProblematicImportSearcherRegressionTests(unittest.TestCase):
             name="docs-only",
             files=["mingw64/share/doc/manual.html", "mingw64/include/foo.h"],
         )
-        searcher = grokkermod.ProblematicImportSearcher(
-            {b"libfoo-1.dll": set()}, local_mirror=str(self.tmpdir)
-        )
+        searcher = grokkermod.ProblematicImportSearcher({b"libfoo-1.dll": set()}, local_mirror=str(self.tmpdir))
         self.assertIsNone(searcher(pkg))
 
     def test_scans_all_supported_pe_extensions(self):
@@ -369,14 +336,10 @@ class ProblematicImportSearcherRegressionTests(unittest.TestCase):
             self.tmpdir / pkg.filename,
             {
                 "mingw64/bin/corrupt.dll": b"not a PE",
-                "mingw64/bin/real.exe": make_fake_pe(
-                    imports={"libfoo.dll": ["bad_sym"]}
-                ),
+                "mingw64/bin/real.exe": make_fake_pe(imports={"libfoo.dll": ["bad_sym"]}),
             },
         )
-        searcher = grokkermod.ProblematicImportSearcher(
-            {b"libfoo.dll": {b"bad_sym"}}, local_mirror=str(self.tmpdir)
-        )
+        searcher = grokkermod.ProblematicImportSearcher({b"libfoo.dll": {b"bad_sym"}}, local_mirror=str(self.tmpdir))
         self.assertIs(searcher(pkg), pkg)
 
     def test_prefers_artifact_override_even_if_old_sync_db_had_no_pe_files(self):
@@ -384,11 +347,7 @@ class ProblematicImportSearcherRegressionTests(unittest.TestCase):
         assert pkg.filename is not None
         artifact_path = write_pkg_archive(
             self.tmpdir / "artifacts" / pkg.filename,
-            {
-                "mingw64/bin/new.exe": make_fake_pe(
-                    imports={"libfoo.dll": ["removed_sym"]}
-                )
-            },
+            {"mingw64/bin/new.exe": make_fake_pe(imports={"libfoo.dll": ["removed_sym"]})},
         )
         searcher = grokkermod.ProblematicImportSearcher(
             {b"libfoo.dll": {b"removed_sym"}},
@@ -540,29 +499,17 @@ class CLIRegressionTests(unittest.TestCase):
         assert self.lib_pkg.filename is not None
         write_pkg_archive(
             self.mirror_repo_dir / self.lib_pkg.filename,
-            {
-                "mingw64/bin/libfoo-1.dll": make_fake_pe(
-                    exports=["foo_keep", "foo_removed"]
-                )
-            },
+            {"mingw64/bin/libfoo-1.dll": make_fake_pe(exports=["foo_keep", "foo_removed"])},
         )
         assert self.hit_pkg.filename is not None
         write_pkg_archive(
             self.mirror_repo_dir / self.hit_pkg.filename,
-            {
-                "mingw64/bin/hit.exe": make_fake_pe(
-                    imports={"libfoo-1.dll": ["foo_removed"]}
-                )
-            },
+            {"mingw64/bin/hit.exe": make_fake_pe(imports={"libfoo-1.dll": ["foo_removed"]})},
         )
         assert self.ok_pkg.filename is not None
         write_pkg_archive(
             self.mirror_repo_dir / self.ok_pkg.filename,
-            {
-                "mingw64/bin/ok.exe": make_fake_pe(
-                    imports={"libfoo-1.dll": ["foo_keep"]}
-                )
-            },
+            {"mingw64/bin/ok.exe": make_fake_pe(imports={"libfoo-1.dll": ["foo_keep"]})},
         )
 
     def _run_script(self, script_name: str, argv: list[str]) -> tuple[int, str, str]:

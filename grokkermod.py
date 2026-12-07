@@ -269,14 +269,10 @@ def download_to_tempfile(
                 deadline = time.monotonic() + max_download_time
                 with urlopen(url, timeout=timeout) as resp:
                     content_length_hdr = (
-                        None
-                        if resp.headers.get("Content-Encoding")
-                        else resp.headers.get("Content-Length")
+                        None if resp.headers.get("Content-Encoding") else resp.headers.get("Content-Length")
                     )
                     expected_size = (
-                        int(content_length_hdr)
-                        if content_length_hdr and content_length_hdr.isdigit()
-                        else None
+                        int(content_length_hdr) if content_length_hdr and content_length_hdr.isdigit() else None
                     )
 
                     bytes_read = 0
@@ -285,14 +281,11 @@ def download_to_tempfile(
                         bytes_read += len(chunk)
                         if time.monotonic() > deadline:
                             raise IncompleteDownloadError(
-                                f"download timed out after {max_download_time:.0f}s "
-                                f"({bytes_read} bytes read)"
+                                f"download timed out after {max_download_time:.0f}s ({bytes_read} bytes read)"
                             )
 
                 if expected_size is not None and bytes_read != expected_size:
-                    raise IncompleteDownloadError(
-                        f"download truncated: got {bytes_read}/{expected_size} bytes"
-                    )
+                    raise IncompleteDownloadError(f"download truncated: got {bytes_read}/{expected_size} bytes")
                 if bytes_read == 0:
                     raise IncompleteDownloadError("empty response body")
 
@@ -361,9 +354,7 @@ def report_failures(failures: list[PackageFailure]) -> None:
     for failure in sorted_failures:
         print(f"  - {failure.package}: {failure.reason}", file=sys.stderr)
         if is_gha:
-            msg = _escape_gha_data(
-                f"Failed to grok {failure.package}: {failure.reason}"
-            )
+            msg = _escape_gha_data(f"Failed to grok {failure.package}: {failure.reason}")
             print(f"::error::{msg}")
 
 
@@ -412,9 +403,7 @@ class ProblematicImportSearcher:
     ):
         self.problem_dlls = problem_dll_symbols
         self.local_mirror = Path(local_mirror) if local_mirror is not None else None
-        self.artifacts = (
-            {k: Path(v) for k, v in artifacts.items()} if artifacts else None
-        )
+        self.artifacts = {k: Path(v) for k, v in artifacts.items()} if artifacts else None
         self.verbose = verbose
 
     def _is_remote(self, pkg) -> bool:
@@ -454,9 +443,7 @@ class ProblematicImportSearcher:
                                     )
                                 ) as pe,
                             ):
-                                fast_match = _has_problematic_import_fast(
-                                    pe, self.problem_dlls
-                                )
+                                fast_match = _has_problematic_import_fast(pe, self.problem_dlls)
                                 if fast_match is True:
                                     _emit_pe_warnings(entry.name, pe, self.verbose)
                                     return pkg
@@ -465,29 +452,18 @@ class ProblematicImportSearcher:
                                 else:
                                     with pefile_set_max_import_symbols(0x10000):
                                         pe.parse_data_directories(
-                                            directories=[
-                                                pefile.DIRECTORY_ENTRY[
-                                                    "IMAGE_DIRECTORY_ENTRY_IMPORT"
-                                                ]
-                                            ]
+                                            directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"]]
                                         )
 
                                     _emit_pe_warnings(entry.name, pe, self.verbose)
 
-                                    for imp_entry in getattr(
-                                        pe, "DIRECTORY_ENTRY_IMPORT", ()
-                                    ):
-                                        problem_symbols = self.problem_dlls.get(
-                                            imp_entry.dll.lower()
-                                        )
+                                    for imp_entry in getattr(pe, "DIRECTORY_ENTRY_IMPORT", ()):
+                                        problem_symbols = self.problem_dlls.get(imp_entry.dll.lower())
                                         if problem_symbols is not None:
                                             if not problem_symbols:
                                                 return pkg
                                             for imp in imp_entry.imports:
-                                                if (
-                                                    imp.name is not None
-                                                    and imp.name in problem_symbols
-                                                ):
+                                                if imp.name is not None and imp.name in problem_symbols:
                                                     return pkg
                         except pefile.PEFormatError:
                             pass
@@ -502,11 +478,7 @@ class ProblematicImportSearcher:
         expected_pe_files: set[str] | None = None
 
         if not is_artifact:
-            expected_pe_files = {
-                f.removeprefix("./")
-                for f in pkg.files
-                if not f.endswith("/") and _is_pe_filename(f)
-            }
+            expected_pe_files = {f.removeprefix("./") for f in pkg.files if not f.endswith("/") and _is_pe_filename(f)}
             if not expected_pe_files:
                 return None
 
@@ -520,9 +492,7 @@ class ProblematicImportSearcher:
                     time.sleep(_backoff_delay(attempt))
                     continue
                 suffix = f" (after {attempt} attempts)" if attempt > 1 else ""
-                raise PackageGrokError(
-                    f"corrupt/truncated archive: {exc}{suffix}"
-                ) from exc
+                raise PackageGrokError(f"corrupt/truncated archive: {exc}{suffix}") from exc
 
 
 def grok_dependency_tree(
@@ -566,11 +536,7 @@ def grok_dependency_tree(
                 pkg = repo.get_pkg(pkgname)
                 if pkg is None:
                     continue
-                more.update(
-                    rdep
-                    for rdep in pkg.compute_requiredby()
-                    if rdep not in done and rdep not in todo
-                )
+                more.update(rdep for rdep in pkg.compute_requiredby() if rdep not in done and rdep not in todo)
                 if pkgname in makedepend:
                     done[pkgname] = makedepend.pop(pkgname)
                 else:
@@ -593,9 +559,7 @@ def grok_dependency_tree(
                 if failures is not None:
                     failures.append(PackageFailure(pkgname, reason))
                     continue
-                raise PackageGrokError(
-                    f"Failed to grok package {pkgname}: {reason}"
-                ) from exc
+                raise PackageGrokError(f"Failed to grok package {pkgname}: {reason}") from exc
             if result is not None and result.base not in seen_bases:
                 seen_bases.add(result.base)
                 yield result.base
@@ -623,22 +587,14 @@ def exports_for_package(fileobj, *, verbose: int = 0):
                         )
                     ) as pe,
                 ):
-                    pe.parse_data_directories(
-                        directories=[
-                            pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_EXPORT"]
-                        ]
-                    )
+                    pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_EXPORT"]])
 
                     _emit_pe_warnings(entry.name, pe, verbose)
 
                     # assume we don't need to worry about ordinal-only exports
                     export_dir = getattr(pe, "DIRECTORY_ENTRY_EXPORT", None)
                     if export_dir is not None:
-                        package_exports[entry.name] = {
-                            exp.name
-                            for exp in export_dir.symbols
-                            if exp.name is not None
-                        }
+                        package_exports[entry.name] = {exp.name for exp in export_dir.symbols if exp.name is not None}
                     else:
                         package_exports[entry.name] = set()
             except pefile.PEFormatError:
@@ -677,9 +633,7 @@ def merge_problem_dll_symbols(
             target[dll] = set(exports)
 
 
-def diff_package_exports(
-    url1: str, url2: str, *, verbose: int = 0
-) -> dict[bytes, set[bytes]]:
+def diff_package_exports(url1: str, url2: str, *, verbose: int = 0) -> dict[bytes, set[bytes]]:
     exports1 = _exports_for_url(url1, verbose=verbose)
     exports2 = _exports_for_url(url2, verbose=verbose)
 

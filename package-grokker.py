@@ -8,15 +8,9 @@ import grokkermod
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(
-        description="Search packages for problematic imports"
-    )
-    parser.add_argument(
-        "-e", "--repo", default="ucrt64", help="pacman repo name to search"
-    )
-    parser.add_argument(
-        "-p", "--package", required=True, help="package from which to find dependents"
-    )
+    parser = argparse.ArgumentParser(description="Search packages for problematic imports")
+    parser.add_argument("-e", "--repo", default="ucrt64", help="pacman repo name to search")
+    parser.add_argument("-p", "--package", required=True, help="package from which to find dependents")
     parser.add_argument(
         "-d",
         "--dll",
@@ -24,9 +18,7 @@ def main() -> int:
         action="append",
         help="dll(s) from which problematic symbols are imported",
     )
-    parser.add_argument(
-        "-l", "--local-mirror", type=Path, help="root directory of local mirror"
-    )
+    parser.add_argument("-l", "--local-mirror", type=Path, help="root directory of local mirror")
     parser.add_argument(
         "-v",
         "--verbose",
@@ -53,9 +45,7 @@ def main() -> int:
     )
 
     failures: list[grokkermod.PackageFailure] = []
-    for pkgbase in grokkermod.grok_dependency_tree(
-        repo, options.package, package_handler, failures=failures
-    ):
+    for pkgbase in grokkermod.grok_dependency_tree(repo, options.package, package_handler, failures=failures):
         print(pkgbase)
 
     if failures:

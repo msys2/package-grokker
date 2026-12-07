@@ -42,15 +42,9 @@ def print_removed_symbols(problem_dll_symbols: dict[bytes, set[bytes]]) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        description="Search packages for problematic imports"
-    )
-    parser.add_argument(
-        "-e", "--repo", default="ucrt64", help="pacman repo name to search"
-    )
-    parser.add_argument(
-        "-l", "--local-mirror", type=Path, help="root directory of local mirror"
-    )
+    parser = argparse.ArgumentParser(description="Search packages for problematic imports")
+    parser.add_argument("-e", "--repo", default="ucrt64", help="pacman repo name to search")
+    parser.add_argument("-l", "--local-mirror", type=Path, help="root directory of local mirror")
     parser.add_argument(
         "-v",
         "--verbose",
@@ -67,9 +61,7 @@ def main(argv: list[str] | None = None) -> int:
     subparser = parser.add_subparsers(title="subcommands", dest="cmd", required=True)
 
     sub = subparser.add_parser("compare_urls", help="Compare two versions from 2 URLs")
-    sub.add_argument(
-        "-p", "--package", required=True, help="package from which to find dependents"
-    )
+    sub.add_argument("-p", "--package", required=True, help="package from which to find dependents")
     sub.add_argument("url", nargs=2, help="url to old and new packages")
 
     sub = subparser.add_parser(
@@ -108,9 +100,7 @@ def main(argv: list[str] | None = None) -> int:
                     options.url[i] = f"{pkg.db.url}/{pkg.filename}"
 
         try:
-            problem_dll_symbols = grokkermod.diff_package_exports(
-                *options.url, verbose=options.verbose
-            )
+            problem_dll_symbols = grokkermod.diff_package_exports(*options.url, verbose=options.verbose)
         except grokkermod.PackageGrokError as exc:
             failures.append(grokkermod.PackageFailure(options.package, str(exc)))
     elif options.cmd == "artifact_dir":
@@ -138,13 +128,9 @@ def main(argv: list[str] | None = None) -> int:
 
             new_url = f.resolve().as_uri()
             try:
-                diff = grokkermod.diff_package_exports(
-                    old_url, new_url, verbose=options.verbose
-                )
+                diff = grokkermod.diff_package_exports(old_url, new_url, verbose=options.verbose)
             except grokkermod.PackageGrokError as exc:
-                failures.append(
-                    grokkermod.PackageFailure(pkgname, f"export diff failed: {exc}")
-                )
+                failures.append(grokkermod.PackageFailure(pkgname, f"export diff failed: {exc}"))
                 continue
 
             if diff:
@@ -164,9 +150,7 @@ def main(argv: list[str] | None = None) -> int:
             verbose=options.verbose,
         )
 
-        for pkgbase in grokkermod.grok_dependency_tree(
-            repo, packages, package_handler, failures=failures
-        ):
+        for pkgbase in grokkermod.grok_dependency_tree(repo, packages, package_handler, failures=failures):
             if options.verbose and not affected_pkgbases:
                 print()
             print(pkgbase)
@@ -175,12 +159,8 @@ def main(argv: list[str] | None = None) -> int:
     if affected_pkgbases and options.fail_on_rebuild:
         shown = ", ".join(affected_pkgbases[:REBUILD_ERROR_PREVIEW_LIMIT])
         if len(affected_pkgbases) > REBUILD_ERROR_PREVIEW_LIMIT:
-            shown += (
-                f", ... (+{len(affected_pkgbases) - REBUILD_ERROR_PREVIEW_LIMIT} more)"
-            )
-        grokkermod.emit_error(
-            f"{len(affected_pkgbases)} package(s) need rebuilding in '{options.repo}': {shown}"
-        )
+            shown += f", ... (+{len(affected_pkgbases) - REBUILD_ERROR_PREVIEW_LIMIT} more)"
+        grokkermod.emit_error(f"{len(affected_pkgbases)} package(s) need rebuilding in '{options.repo}': {shown}")
 
     if failures:
         grokkermod.report_failures(failures)
