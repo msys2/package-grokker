@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import os
+import struct
 import tarfile
 import tempfile
 import threading
@@ -413,6 +414,442 @@ class RepoAndHelpersTests(unittest.TestCase):
 
         self.assertIn("ERROR: repo load failed\n100%", stderr_buf.getvalue())
         self.assertIn("::error::repo load failed%0A100%25", stdout_buf.getvalue())
+
+
+def make_pe(
+    imports: list[tuple[bytes, list[bytes | int]]] | None = None,
+    *,
+    pe64: bool = True,
+    use_iat_only: bool = False,
+    empty_ilt_with_iat: bool = False,
+) -> bytes:
+    """Build a minimal valid PE32/PE32+ image with an .idata import table."""
+    section_rva = 0x1000
+    file_align = 0x200
+    section_align = 0x1000
+
+    if pe64:
+        machine = 0x8664
+        thunk_fmt = "<Q"
+        thunk_size = 8
+        ordinal_flag = 1 << 63
+    else:
+        machine = 0x014C
+        thunk_fmt = "<I"
+        thunk_size = 4
+        ordinal_flag = 1 << 31
+
+    imports = imports or []
+    if imports:
+        desc_table_size = (len(imports) + 1) * 20
+        buf = bytearray(desc_table_size)
+        for idx, (dll_name, symbols) in enumerate(imports):
+            name_rva = section_rva + len(buf)
+            buf.extend(dll_name + b"\x00")
+
+            thunk_values: list[int] = []
+            for sym in symbols:
+                if isinstance(sym, int):
+                    thunk_values.append(ordinal_flag | (sym & 0xFFFF))
+                else:
+                    if len(buf) % 2:
+                        buf.append(0)
+                    hint_rva = section_rva + len(buf)
+                    buf.extend(struct.pack("<H", 0) + sym + b"\x00")
+                    thunk_values.append(hint_rva)
+
+            while len(buf) % thunk_size:
+                buf.append(0)
+
+            if use_iat_only:
+                oft_rva = 0
+            else:
+                oft_rva = section_rva + len(buf)
+                if empty_ilt_with_iat:
+                    buf.extend(struct.pack(thunk_fmt, 0))
+                else:
+                    for val in (*thunk_values, 0):
+                        buf.extend(struct.pack(thunk_fmt, val))
+
+            ft_rva = section_rva + len(buf)
+            for val in (*thunk_values, 0):
+                buf.extend(struct.pack(thunk_fmt, val))
+
+            struct.pack_into("<5I", buf, idx * 20, oft_rva, 0, 0, name_rva, ft_rva)
+
+        import_rva = section_rva
+        import_size = desc_table_size
+        virtual_size = len(buf)
+        pad = (-len(buf)) % file_align
+        idata = bytes(buf) + b"\x00" * pad
+    else:
+        import_rva = 0
+        import_size = 0
+        virtual_size = file_align
+        idata = b"\x00" * file_align
+
+    size_of_image = section_rva + (
+        (max(virtual_size, 1) + section_align - 1) // section_align * section_align
+    )
+
+    data_dirs = bytearray(16 * 8)
+    struct.pack_into("<II", data_dirs, 1 * 8, import_rva, import_size)
+
+    if pe64:
+        opt_std = struct.pack("<HBBIIIII", 0x20B, 0, 0, 0, 0, 0, 0, section_rva)
+        opt_win = struct.pack(
+            "<QIIHHHHHHIIIIHHQQQQII",
+            0x140000000,
+            section_align,
+            file_align,
+            6,
+            0,
+            0,
+            0,
+            6,
+            0,
+            0,
+            size_of_image,
+            file_align,
+            0,
+            3,
+            0,
+            0x100000,
+            0x1000,
+            0x100000,
+            0x1000,
+            0,
+            16,
+        )
+    else:
+        opt_std = struct.pack(
+            "<HBBIIIIII", 0x10B, 0, 0, 0, 0, 0, 0, section_rva, section_rva
+        )
+        opt_win = struct.pack(
+            "<IIIHHHHHHIIIIHHIIIIII",
+            0x400000,
+            section_align,
+            file_align,
+            6,
+            0,
+            0,
+            0,
+            6,
+            0,
+            0,
+            size_of_image,
+            file_align,
+            0,
+            3,
+            0,
+            0x100000,
+            0x1000,
+            0x100000,
+            0x1000,
+            0,
+            16,
+        )
+
+    opt_header = opt_std + opt_win + bytes(data_dirs)
+    dos_header = b"MZ" + b"\x00" * 58 + struct.pack("<I", 0x40)
+    pe_sig = b"PE\x00\x00"
+    coff_header = struct.pack("<HHIIIHH", machine, 1, 0, 0, 0, len(opt_header), 0x0002)
+    sec_header = struct.pack(
+        "<8sIIIIIIHHI",
+        b".idata\x00\x00",
+        virtual_size,
+        section_rva,
+        len(idata),
+        file_align,
+        0,
+        0,
+        0,
+        0,
+        0xC0000040,
+    )
+
+    headers = dos_header + pe_sig + coff_header + opt_header + sec_header
+    return headers + b"\x00" * (file_align - len(headers)) + idata
+
+
+def make_tar_zst_entries(
+    entries: list[tuple[str, bytes | None, str | None]],
+) -> bytes:
+    """Build a .tar.zst from (name, regular_bytes, symlink_target) tuples."""
+    tar_buf = io.BytesIO()
+    with tarfile.open(fileobj=tar_buf, mode="w") as tar:
+        for name, data, linkname in entries:
+            info = tarfile.TarInfo(name=name)
+            if linkname is not None:
+                info.type = tarfile.SYMTYPE
+                info.linkname = linkname
+                tar.addfile(info)
+            else:
+                payload = data or b""
+                info.size = len(payload)
+                tar.addfile(info, io.BytesIO(payload))
+    return zstd.compress(tar_buf.getvalue())
+
+
+class FastImportPreFilterTests(unittest.TestCase):
+    def _full_pefile_match(
+        self, pe_bytes: bytes, problem_dlls: dict[bytes, set[bytes]]
+    ) -> bool:
+        pe = pefile.PE(data=pe_bytes, fast_load=True)
+        try:
+            pe.parse_data_directories(
+                directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"]]
+            )
+            for imp_entry in getattr(pe, "DIRECTORY_ENTRY_IMPORT", ()):
+                problem_symbols = problem_dlls.get(imp_entry.dll.lower())
+                if problem_symbols is not None:
+                    if not problem_symbols:
+                        return True
+                    if any(
+                        imp.name is not None and imp.name in problem_symbols
+                        for imp in imp_entry.imports
+                    ):
+                        return True
+            return False
+        finally:
+            pe.close()
+
+    def test_pe64_and_pe32_removed_dll_match_and_parity(self):
+        problem_dlls = {b"libfoo.dll": set()}
+        for pe64 in (True, False):
+            with self.subTest(pe64=pe64):
+                pe_bytes = make_pe(
+                    [
+                        (b"KERNEL32.dll", [b"ExitProcess"]),
+                        (b"LibFoo.DLL", [b"foo_init"]),
+                    ],
+                    pe64=pe64,
+                )
+                pe = pefile.PE(data=pe_bytes, fast_load=True)
+                try:
+                    fast = grokkermod._has_problematic_import_fast(pe, problem_dlls)
+                finally:
+                    pe.close()
+
+                self.assertIs(fast, True)
+                self.assertEqual(fast, self._full_pefile_match(pe_bytes, problem_dlls))
+
+    def test_pe64_and_pe32_specific_symbol_match_miss_and_ordinals(self):
+        for pe64 in (True, False):
+            pe_bytes = make_pe(
+                [
+                    (b"KERNEL32.dll", [b"ExitProcess"]),
+                    (b"libzstd.dll", [1, b"ZSTD_versionNumber", b"ZSTD_removed_fn"]),
+                ],
+                pe64=pe64,
+            )
+            cases = [
+                (
+                    "matching symbol after ordinal",
+                    {b"libzstd.dll": {b"ZSTD_removed_fn"}},
+                    True,
+                ),
+                (
+                    "non-matching symbol on same dll",
+                    {b"libzstd.dll": {b"ZSTD_other"}},
+                    False,
+                ),
+                ("unrelated dll", {b"libbar.dll": {b"ZSTD_removed_fn"}}, False),
+            ]
+            for label, problem_dlls, expected in cases:
+                with self.subTest(pe64=pe64, case=label):
+                    pe = pefile.PE(data=pe_bytes, fast_load=True)
+                    try:
+                        fast = grokkermod._has_problematic_import_fast(pe, problem_dlls)
+                    finally:
+                        pe.close()
+
+                    self.assertIs(fast, expected)
+                    self.assertEqual(
+                        fast, self._full_pefile_match(pe_bytes, problem_dlls)
+                    )
+
+    def test_iat_only_descriptor_without_oft(self):
+        pe_bytes = make_pe(
+            [(b"libfoo.dll", [b"broken_sym"])],
+            pe64=True,
+            use_iat_only=True,
+        )
+        problem_dlls = {b"libfoo.dll": {b"broken_sym"}}
+        pe = pefile.PE(data=pe_bytes, fast_load=True)
+        try:
+            fast = grokkermod._has_problematic_import_fast(pe, problem_dlls)
+        finally:
+            pe.close()
+
+        self.assertIs(fast, True)
+        self.assertEqual(fast, self._full_pefile_match(pe_bytes, problem_dlls))
+
+    def test_pe_without_import_directory_returns_false(self):
+        pe_bytes = make_pe([], pe64=True)
+        pe = pefile.PE(data=pe_bytes, fast_load=True)
+        try:
+            fast = grokkermod._has_problematic_import_fast(pe, {b"libfoo.dll": set()})
+        finally:
+            pe.close()
+
+        self.assertIs(fast, False)
+
+    def test_returns_none_for_fallback_cases(self):
+        # Non-PE / mocked PE without OPTIONAL_HEADER.DATA_DIRECTORY
+        self.assertIsNone(
+            grokkermod._has_problematic_import_fast(mock.Mock(), {b"libfoo.dll": set()})
+        )
+
+        # Empty ILT while IAT holds the real thunks -> defer to pefile
+        pe_bytes = make_pe(
+            [(b"libfoo.dll", [b"broken_sym"])],
+            pe64=True,
+            empty_ilt_with_iat=True,
+        )
+        pe = pefile.PE(data=pe_bytes, fast_load=True)
+        try:
+            fast = grokkermod._has_problematic_import_fast(
+                pe, {b"libfoo.dll": {b"broken_sym"}}
+            )
+        finally:
+            pe.close()
+
+        self.assertIsNone(fast)
+
+
+class ProblematicImportSearcherFastPathTests(unittest.TestCase):
+    @mock.patch("grokkermod.urlopen")
+    def test_fast_path_never_calls_parse_data_directories(self, mock_urlopen):
+        hit_pe = make_pe([(b"libfoo.dll", [b"gone_sym"])], pe64=True)
+        miss_pe = make_pe([(b"libfoo.dll", [b"kept_sym"])], pe64=True)
+
+        hit_archive = make_tar_zst({"mingw64/bin/app.exe": hit_pe})
+        miss_archive = make_tar_zst({"mingw64/bin/app.exe": miss_pe})
+        mock_urlopen.side_effect = [
+            FakeHTTPResponse([hit_archive]),
+            FakeHTTPResponse([miss_archive]),
+        ]
+
+        searcher = grokkermod.ProblematicImportSearcher({b"libfoo.dll": {b"gone_sym"}})
+        hit_pkg = FakePkg(name="hit-pkg")
+        miss_pkg = FakePkg(name="miss-pkg")
+
+        with mock.patch.object(
+            pefile.PE,
+            "parse_data_directories",
+            side_effect=AssertionError(
+                "fast path should not call parse_data_directories"
+            ),
+        ):
+            self.assertIs(searcher(hit_pkg), hit_pkg)
+            self.assertIsNone(searcher(miss_pkg))
+
+    @mock.patch("grokkermod.urlopen")
+    def test_falls_back_to_parse_data_directories_when_fast_path_returns_none(
+        self, mock_urlopen
+    ):
+        hit_pe = make_pe([(b"libfoo.dll", [b"gone_sym"])], pe64=True)
+        archive = make_tar_zst({"mingw64/bin/app.exe": hit_pe})
+        mock_urlopen.return_value = FakeHTTPResponse([archive])
+
+        searcher = grokkermod.ProblematicImportSearcher({b"libfoo.dll": {b"gone_sym"}})
+        pkg = FakePkg(name="fallback-pkg")
+
+        with (
+            mock.patch.object(
+                grokkermod, "_has_problematic_import_fast", return_value=None
+            ),
+            mock.patch.object(
+                pefile.PE,
+                "parse_data_directories",
+                wraps=pefile.PE.parse_data_directories,
+                autospec=True,
+            ) as mock_parse,
+        ):
+            self.assertIs(searcher(pkg), pkg)
+            self.assertEqual(mock_parse.call_count, 1)
+
+    @mock.patch("grokkermod.urlopen")
+    def test_skips_download_when_pkg_files_has_no_pe_binaries(self, mock_urlopen):
+        searcher = grokkermod.ProblematicImportSearcher({b"libfoo.dll": set()})
+        pkg = FakePkg(
+            name="docs-only",
+            files=["mingw64/share/", "mingw64/share/doc/readme.txt"],
+        )
+
+        self.assertIsNone(searcher(pkg))
+        mock_urlopen.assert_not_called()
+
+    @mock.patch("grokkermod.urlopen")
+    def test_early_exit_handles_symlinks_and_is_disabled_for_artifacts(
+        self, mock_urlopen
+    ):
+        clean_pe = make_pe([(b"KERNEL32.dll", [b"ExitProcess"])], pe64=True)
+        bad_pe = make_pe([(b"libfoo.dll", [b"gone_sym"])], pe64=True)
+
+        # Archive has clean app.exe + symlink link.dll first, then an unlisted bad.dll later.
+        archive = make_tar_zst_entries(
+            [
+                ("./mingw64/bin/app.exe", clean_pe, None),
+                ("./mingw64/lib/link.dll", None, "../bin/app.exe"),
+                ("./mingw64/share/unlisted_bad.dll", bad_pe, None),
+            ]
+        )
+        pkg = FakePkg(
+            name="early-exit-pkg",
+            files=[
+                "mingw64/bin/app.exe",
+                "mingw64/lib/link.dll",
+                "mingw64/share/doc.txt",
+            ],
+        )
+
+        # Repo package: stops right after app.exe and symlink link.dll, before unlisted_bad.dll.
+        mock_urlopen.return_value = FakeHTTPResponse([archive])
+        repo_searcher = grokkermod.ProblematicImportSearcher(
+            {b"libfoo.dll": {b"gone_sym"}}
+        )
+        self.assertIsNone(repo_searcher(pkg))
+
+        # Local artifact: pkg.files is stale, so early exit is disabled and unlisted_bad.dll is caught.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            artifact_path = Path(tmpdir) / "early-exit-pkg.pkg.tar.zst"
+            artifact_path.write_bytes(archive)
+            artifact_searcher = grokkermod.ProblematicImportSearcher(
+                {b"libfoo.dll": {b"gone_sym"}},
+                artifacts={pkg.name: str(artifact_path)},
+            )
+            self.assertIs(artifact_searcher(pkg), pkg)
+
+    @mock.patch("grokkermod.time.sleep")
+    @mock.patch("grokkermod.urlopen")
+    def test_retry_keeps_expected_pe_files_intact(self, mock_urlopen, mock_sleep):
+        clean_pe = make_pe([(b"KERNEL32.dll", [b"ExitProcess"])], pe64=True)
+        bad_pe = make_pe([(b"libfoo.dll", [b"gone_sym"])], pe64=True)
+
+        good_archive = make_tar_zst(
+            {
+                "mingw64/bin/first.dll": clean_pe,
+                "mingw64/bin/second.dll": bad_pe,
+            }
+        )
+        truncated_archive = good_archive[: len(good_archive) // 2]
+
+        mock_urlopen.side_effect = [
+            FakeHTTPResponse([truncated_archive]),
+            FakeHTTPResponse([good_archive]),
+        ]
+
+        searcher = grokkermod.ProblematicImportSearcher({b"libfoo.dll": {b"gone_sym"}})
+        pkg = FakePkg(
+            name="retry-pkg",
+            files=["mingw64/bin/first.dll", "mingw64/bin/second.dll"],
+        )
+
+        self.assertIs(searcher(pkg), pkg)
+        self.assertEqual(mock_urlopen.call_count, 2)
+        self.assertEqual(mock_sleep.call_count, 1)
 
 
 if __name__ == "__main__":
