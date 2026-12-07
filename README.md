@@ -4,7 +4,7 @@ Package Grokker inspects MSYS2 and MinGW pacman packages to find reverse depende
 It compares PE exports across package versions and scans dependent packages' PE binaries (`.dll`, `.exe`, `.pyd`, `.so`, `.oct`) for broken imports, printing each affected `pkgbase` so maintainers know what needs rebuilding.
 
 > [!NOTE]
-> Requires **Python 3.14+** for standard-library `zstd` support in `tarfile` (`.pkg.tar.zst`).
+> Requires **Python 3.15+** for standard-library `zstd` support in `tarfile` (`.pkg.tar.zst`).
 
 ## Overview of general idea
 
@@ -36,8 +36,8 @@ Removed non-`.dll` binaries (such as `.exe`, `.pyd`, `.so`, or `.oct`) that expo
 
 ### Common scenario
 
-Run the action after building or downloading MINGW package artifacts in CI. Make sure Python 3.14+ is available on `PATH` before invoking the action.
-When using `ubuntu-latest` runner, Python 3.14 is the default as of writing this.
+Run the action after building or downloading MINGW package artifacts in CI.
+This action uses free-threaded Python 3.15t automatically via `setup-python` action.
 
 ```yaml
 name: Grok artifacts
