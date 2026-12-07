@@ -12,6 +12,7 @@ import threading
 import time
 import urllib.error
 from collections.abc import Mapping
+from compression.zstd import ZstdError
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -20,7 +21,6 @@ from urllib.request import urlopen
 
 import pacdb
 import pefile
-from compression.zstd import ZstdError
 
 _pefile_lock = threading.Lock()
 _pefile_refcount = 0

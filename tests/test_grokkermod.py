@@ -10,13 +10,13 @@ import tempfile
 import threading
 import unittest
 import urllib.error
+from compression import zstd
 from dataclasses import dataclass, field
 from email.message import Message
 from pathlib import Path
 from unittest import mock
 
 import pefile
-from compression import zstd
 
 import grokkermod
 
