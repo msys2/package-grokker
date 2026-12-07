@@ -244,10 +244,12 @@ def _emit_pe_warnings(member_name: str, pe: pefile.PE, verbose: int) -> None:
         lines.extend(f"  > {w}" for w in warnings)
         print("\n".join(lines), file=sys.stderr)
 
+
 def _open_tar(fileobj) -> tarfile.TarFile:
     if fileobj.seekable():
         return tarfile.open(fileobj=fileobj, mode="r:*")
     return tarfile.open(fileobj=fileobj, mode="r|*")
+
 
 class ProblematicImportSearcher:
     def __init__(
