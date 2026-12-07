@@ -400,7 +400,7 @@ class ProblematicImportSearcher:
         local_mirror: str | os.PathLike[str] | None = None,
         artifacts: Mapping[str, str | os.PathLike[str]] | None = None,
         verbose: int = 0,
-    ):
+    ) -> None:
         self.problem_dlls = problem_dll_symbols
         self.local_mirror = Path(local_mirror) if local_mirror is not None else None
         self.artifacts = {k: Path(v) for k, v in artifacts.items()} if artifacts else None

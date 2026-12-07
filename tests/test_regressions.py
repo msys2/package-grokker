@@ -20,11 +20,12 @@ from unittest import mock
 import pacdb
 import pefile
 
+import grokkermod
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-import grokkermod
 
 try:
     from compression import zstd as _stdlib_zstd
@@ -57,14 +58,14 @@ def make_fake_pe(
 class FakePE:
     """Minimal pefile.PE stand-in compatible with both original and refactored code."""
 
-    def __init__(self, data: bytes, fast_load: bool = False, **_kwargs):
+    def __init__(self, data: bytes, fast_load: bool = False, **_kwargs) -> None:
         if not data.startswith(FAKE_PE_MAGIC):
             raise pefile.PEFormatError("Not a valid PE file")
         self._spec = json.loads(data[len(FAKE_PE_MAGIC) :].decode("ascii"))
         if not fast_load:
             self.parse_data_directories()
 
-    def parse_data_directories(self, directories=None):
+    def parse_data_directories(self, directories=None) -> None:
         want_import = directories is None or pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"] in directories
         want_export = directories is None or pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_EXPORT"] in directories
 
@@ -82,13 +83,13 @@ class FakePE:
                 symbols=[SimpleNamespace(name=sym.encode("ascii")) for sym in self._spec["exports"]]
             )
 
-    def show_warnings(self):
+    def show_warnings(self) -> None:
         return None
 
     def get_warnings(self):
         return []
 
-    def close(self):
+    def close(self) -> None:
         return None
 
 
@@ -144,7 +145,7 @@ class FakePkg:
 
 
 class FakeRepo:
-    def __init__(self, pkgs: list[FakePkg]):
+    def __init__(self, pkgs: list[FakePkg]) -> None:
         self._pkgs = {p.name: p for p in pkgs}
 
     def get_pkg(self, name: str) -> FakePkg | None:
@@ -152,7 +153,7 @@ class FakeRepo:
 
 
 class QuietHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
-    def log_message(self, format, *args):
+    def log_message(self, format, *args) -> None:
         return None
 
 
@@ -165,7 +166,7 @@ def start_file_server(directory: Path) -> tuple[http.server.ThreadingHTTPServer,
 
 
 class DiffPackageExportsRegressionTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.tmpdir = Path(self._tmp.name)
@@ -174,7 +175,7 @@ class DiffPackageExportsRegressionTests(unittest.TestCase):
         pe_patcher.start()
         self.addCleanup(pe_patcher.stop)
 
-    def test_no_removed_exports_returns_empty(self):
+    def test_no_removed_exports_returns_empty(self) -> None:
         old_pkg = write_pkg_archive(
             self.tmpdir / "old.pkg.tar.zst",
             {"mingw64/bin/libfoo-1.dll": make_fake_pe(exports=["foo_a", "foo_b"])},
@@ -187,7 +188,7 @@ class DiffPackageExportsRegressionTests(unittest.TestCase):
         diff = grokkermod.diff_package_exports(old_pkg.as_uri(), new_pkg.as_uri())
         self.assertEqual(diff, {})
 
-    def test_detects_removed_symbols(self):
+    def test_detects_removed_symbols(self) -> None:
         old_pkg = write_pkg_archive(
             self.tmpdir / "old.pkg.tar.zst",
             {"mingw64/bin/LibFoo-1.dll": make_fake_pe(exports=["foo_keep", "foo_gone_1", "foo_gone_2"])},
@@ -200,7 +201,7 @@ class DiffPackageExportsRegressionTests(unittest.TestCase):
         diff = grokkermod.diff_package_exports(old_pkg.as_uri(), new_pkg.as_uri())
         self.assertEqual(diff, {b"libfoo-1.dll": {b"foo_gone_1", b"foo_gone_2"}})
 
-    def test_detects_removed_or_soname_bumped_dll(self):
+    def test_detects_removed_or_soname_bumped_dll(self) -> None:
         old_pkg = write_pkg_archive(
             self.tmpdir / "old.pkg.tar.zst",
             {"mingw64/bin/libfoo-1.dll": make_fake_pe(exports=["foo_a"])},
@@ -213,7 +214,7 @@ class DiffPackageExportsRegressionTests(unittest.TestCase):
         diff = grokkermod.diff_package_exports(old_pkg.as_uri(), new_pkg.as_uri())
         self.assertEqual(diff, {b"libfoo-1.dll": set()})
 
-    def test_handles_xz_archives_and_non_pe_files(self):
+    def test_handles_xz_archives_and_non_pe_files(self) -> None:
         old_pkg = write_pkg_archive(
             self.tmpdir / "old.pkg.tar.xz",
             {
@@ -236,7 +237,7 @@ class DiffPackageExportsRegressionTests(unittest.TestCase):
         diff = grokkermod.diff_package_exports(old_pkg.as_uri(), new_pkg.as_uri())
         self.assertEqual(diff, {b"libbar.dll": {b"bar_old"}})
 
-    def test_diff_over_http(self):
+    def test_diff_over_http(self) -> None:
         write_pkg_archive(
             self.tmpdir / "old.pkg.tar.zst",
             {"mingw64/bin/libnet.dll": make_fake_pe(exports=["net_v1", "net_v2"])},
@@ -258,7 +259,7 @@ class DiffPackageExportsRegressionTests(unittest.TestCase):
 
 
 class ProblematicImportSearcherRegressionTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.tmpdir = Path(self._tmp.name)
@@ -267,7 +268,7 @@ class ProblematicImportSearcherRegressionTests(unittest.TestCase):
         pe_patcher.start()
         self.addCleanup(pe_patcher.stop)
 
-    def test_matches_whole_removed_dll_case_insensitively(self):
+    def test_matches_whole_removed_dll_case_insensitively(self) -> None:
         pkg = FakePkg(
             name="app",
             files=["mingw64/bin/app.exe"],
@@ -281,7 +282,7 @@ class ProblematicImportSearcherRegressionTests(unittest.TestCase):
         searcher = grokkermod.ProblematicImportSearcher({b"libfoo-1.dll": set()}, local_mirror=str(self.tmpdir))
         self.assertIs(searcher(pkg), pkg)
 
-    def test_matches_specific_removed_symbol_and_ignores_unrelated_symbols(self):
+    def test_matches_specific_removed_symbol_and_ignores_unrelated_symbols(self) -> None:
         hit_pkg = FakePkg(name="hit", files=["mingw64/bin/hit.exe"])
         miss_pkg = FakePkg(name="miss", files=["mingw64/bin/miss.exe"])
 
@@ -302,7 +303,7 @@ class ProblematicImportSearcherRegressionTests(unittest.TestCase):
         self.assertIs(searcher(hit_pkg), hit_pkg)
         self.assertIsNone(searcher(miss_pkg))
 
-    def test_skips_packages_without_pe_files_without_opening_archive(self):
+    def test_skips_packages_without_pe_files_without_opening_archive(self) -> None:
         # Archive intentionally does not exist on disk; searcher must skip it.
         pkg = FakePkg(
             name="docs-only",
@@ -311,7 +312,7 @@ class ProblematicImportSearcherRegressionTests(unittest.TestCase):
         searcher = grokkermod.ProblematicImportSearcher({b"libfoo-1.dll": set()}, local_mirror=str(self.tmpdir))
         self.assertIsNone(searcher(pkg))
 
-    def test_scans_all_supported_pe_extensions(self):
+    def test_scans_all_supported_pe_extensions(self) -> None:
         for ext in (".dll", ".exe", ".pyd", ".so", ".oct"):
             with self.subTest(ext=ext):
                 member = f"mingw64/lib/mod{ext}"
@@ -326,7 +327,7 @@ class ProblematicImportSearcherRegressionTests(unittest.TestCase):
                 )
                 self.assertIs(searcher(pkg), pkg)
 
-    def test_ignores_invalid_pe_files_and_continues_scanning(self):
+    def test_ignores_invalid_pe_files_and_continues_scanning(self) -> None:
         pkg = FakePkg(
             name="mixed",
             files=["mingw64/bin/corrupt.dll", "mingw64/bin/real.exe"],
@@ -342,7 +343,7 @@ class ProblematicImportSearcherRegressionTests(unittest.TestCase):
         searcher = grokkermod.ProblematicImportSearcher({b"libfoo.dll": {b"bad_sym"}}, local_mirror=str(self.tmpdir))
         self.assertIs(searcher(pkg), pkg)
 
-    def test_prefers_artifact_override_even_if_old_sync_db_had_no_pe_files(self):
+    def test_prefers_artifact_override_even_if_old_sync_db_had_no_pe_files(self) -> None:
         pkg = FakePkg(name="updated-pkg", files=["mingw64/share/readme.txt"])
         assert pkg.filename is not None
         artifact_path = write_pkg_archive(
@@ -356,7 +357,7 @@ class ProblematicImportSearcherRegressionTests(unittest.TestCase):
         )
         self.assertIs(searcher(pkg), pkg)
 
-    def test_downloads_remote_package_over_http(self):
+    def test_downloads_remote_package_over_http(self) -> None:
         server, base_url = start_file_server(self.tmpdir)
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
@@ -379,7 +380,7 @@ class ProblematicImportSearcherRegressionTests(unittest.TestCase):
 class DependencyTreeRegressionTests(unittest.TestCase):
     def test_traverses_requiredby_and_immediate_makedepends_without_duplicates_or_loops(
         self,
-    ):
+    ) -> None:
         repo = FakeRepo(
             [
                 FakePkg(
@@ -439,7 +440,7 @@ class DependencyTreeRegressionTests(unittest.TestCase):
         )
         self.assertNotIn("not-checked", call_counts)
 
-    def test_accepts_multiple_root_packages(self):
+    def test_accepts_multiple_root_packages(self) -> None:
         repo = FakeRepo(
             [
                 FakePkg(name="root1", base="r1", requiredby=["dep1"]),
@@ -460,7 +461,7 @@ class DependencyTreeRegressionTests(unittest.TestCase):
 
 
 class CLIRegressionTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.tmpdir = Path(self._tmp.name)
@@ -531,7 +532,7 @@ class CLIRegressionTests(unittest.TestCase):
 
         return exit_code, stdout.getvalue(), stderr.getvalue()
 
-    def test_package_grokker_cli(self):
+    def test_package_grokker_cli(self) -> None:
         code, stdout, _stderr = self._run_script(
             "package-grokker.py",
             [
@@ -549,14 +550,14 @@ class CLIRegressionTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(stdout.strip().splitlines(), ["mingw-w64-consumer-hit"])
 
-    def test_package_update_check_artifact_dir_cli(self):
+    def test_package_update_check_artifact_dir_cli(self) -> None:
         artifact_dir = self.tmpdir / "artifacts"
         write_pkg_archive(
             artifact_dir / "mingw-w64-x86_64-libfoo-2.0-1-any.pkg.tar.zst",
             {"mingw64/bin/libfoo-1.dll": make_fake_pe(exports=["foo_keep"])},
         )
 
-        code, stdout, _stderr = self._run_script(
+        code, stdout, stderr = self._run_script(
             "package-update-check.py",
             [
                 "-e",
@@ -567,16 +568,16 @@ class CLIRegressionTests(unittest.TestCase):
                 str(artifact_dir),
             ],
         )
-        self.assertEqual(code, 2, msg=f"stderr:\n{_stderr}\nstdout:\n{stdout}")
+        self.assertEqual(code, 2, msg=f"stderr:\n{stderr}\nstdout:\n{stdout}")
         self.assertEqual(stdout.strip().splitlines(), ["mingw-w64-consumer-hit"])
 
-    def test_package_update_check_compare_urls_cli_with_pkg_placeholder(self):
+    def test_package_update_check_compare_urls_cli_with_pkg_placeholder(self) -> None:
         new_pkg = write_pkg_archive(
             self.tmpdir / "mingw-w64-x86_64-libfoo-2.0-1-any.pkg.tar.zst",
             {"mingw64/bin/libfoo-1.dll": make_fake_pe(exports=["foo_keep"])},
         )
 
-        code, stdout, _stderr = self._run_script(
+        code, stdout, stderr = self._run_script(
             "package-update-check.py",
             [
                 "-e",
@@ -590,7 +591,7 @@ class CLIRegressionTests(unittest.TestCase):
                 new_pkg.as_uri(),
             ],
         )
-        self.assertEqual(code, 2, msg=f"stderr:\n{_stderr}\nstdout:\n{stdout}")
+        self.assertEqual(code, 2, msg=f"stderr:\n{stderr}\nstdout:\n{stdout}")
         self.assertEqual(stdout.strip().splitlines(), ["mingw-w64-consumer-hit"])
 
 
