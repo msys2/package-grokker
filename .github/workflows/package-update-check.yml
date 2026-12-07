@@ -6,13 +6,16 @@ on:
       repo:
         description: 'pacman repo name to search'
         required: true
+
         default: 'mingw64'
       package:
         description: 'package from which to find dependents'
         required: true
+
       old_url:
         description: 'url to old package version'
         required: true
+
       new_url:
         description: 'url to new package version'
         required: true
@@ -22,16 +25,24 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           submodules: true
+          persist-credentials: false
+
       - name: Install stuff
         run: |
           python -m venv --system-site-packages venv
           . venv/bin/activate
           pip install -r requirements.txt
           deactivate
+
       - name: Grok packages
+        env:
+          GITHUB_EVENT_INPUTS_REPO: ${{ github.event.inputs.repo }}
+          GITHUB_EVENT_INPUTS_PACKAGE: ${{ github.event.inputs.package }}
+          GITHUB_EVENT_INPUTS_OLD_URL: ${{ github.event.inputs.old_url }}
+          GITHUB_EVENT_INPUTS_NEW_URL: ${{ github.event.inputs.new_url }}
         run: |
           . venv/bin/activate
-          python -u package-update-check.py -v -e '${{ github.event.inputs.repo }}' compare_urls -p '${{ github.event.inputs.package }}' '${{ github.event.inputs.old_url }}' '${{ github.event.inputs.new_url }}'
+          python -u package-update-check.py -v -e '${GITHUB_EVENT_INPUTS_REPO}' compare_urls -p '${GITHUB_EVENT_INPUTS_PACKAGE}' '${GITHUB_EVENT_INPUTS_OLD_URL}' '${GITHUB_EVENT_INPUTS_NEW_URL}'

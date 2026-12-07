@@ -7,12 +7,15 @@ on:
         description: 'pacman repo name to search'
         required: true
         default: 'mingw64'
+
       package:
         description: 'package from which to find dependents'
         required: true
+
       dll:
         description: 'dll(s) from which problematic symbols are imported'
         required: true
+
       symbols:
         description: 'problematic symbol(s)'
         required: false
@@ -21,20 +24,28 @@ jobs:
   checker:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           submodules: true
+          persist-credentials: false
+
       - name: Install stuff
         run: |
           python -m venv --system-site-packages venv
           . venv/bin/activate
           pip install -r requirements.txt
           deactivate
+
       - name: Grok packages
+        env:
+          GITHUB_EVENT_INPUTS_DLL: ${{ github.event.inputs.dll }}
+          GITHUB_EVENT_INPUTS_REPO: ${{ github.event.inputs.repo }}
+          GITHUB_EVENT_INPUTS_PACKAGE: ${{ github.event.inputs.package }}
+          GITHUB_EVENT_INPUTS_SYMBOLS: ${{ github.event.inputs.symbols }}
         run: |
           . venv/bin/activate
           dlls=""
-          for d in ${{ github.event.inputs.dll }}; do
+          for d in ${GITHUB_EVENT_INPUTS_DLL}; do
             dlls+=" -d $d"
           done
-          python -u package-grokker.py -e '${{ github.event.inputs.repo }}' -p '${{ github.event.inputs.package }}' $dlls ${{ github.event.inputs.symbols }}
+          python -u package-grokker.py -e '${GITHUB_EVENT_INPUTS_REPO}' -p '${GITHUB_EVENT_INPUTS_PACKAGE}' $dlls ${GITHUB_EVENT_INPUTS_SYMBOLS}

@@ -8,18 +8,21 @@ on:
         required: false
         default: 'MINGW64'
         type: string
+
       continue-on-artifact-error:
-        description: 'Don''t fail job if download-artifact fails'
+        description: "Don't fail job if download-artifact fails"
         required: false
         default: false
         type: boolean
+
       workflow-repository:
-        description: 'Repository of the workflow you''re calling'
+        description: "Repository of the workflow you're calling"
         required: false
         default: 'jeremyd2019/package-grokker'
         type: string
+
       workflow-ref:
-        description: 'Ref of repository of the workflow you''re calling'
+        description: "Ref of repository of the workflow you're calling"
         required: false
         type: string
 
@@ -28,17 +31,18 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           repository: ${{ inputs.workflow-repository }}
           ref: ${{ inputs.workflow-ref }}
+          persist-credentials: false
 
       - id: workaround
         run: |
           echo 'continue-on-artifact-error=${{ inputs.continue-on-artifact-error }}' >> $GITHUB_OUTPUT
 
       - name: Download artifacts
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
         id: artifacts
         continue-on-error: ${{ steps.workaround.outputs.continue-on-artifact-error == 'true' }}
         with:
@@ -46,7 +50,7 @@ jobs:
           path: artifacts
 
       - name: Grok packages
-        uses: ./grok-artifacts
+        uses: $/grok-artifacts
         if: steps.artifacts.outcome == 'success'
         with:
           repo: ${{ inputs.msystem }}
