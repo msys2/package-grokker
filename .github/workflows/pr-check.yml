@@ -6,7 +6,7 @@ on:
       msystem:
         description: 'MSYSTEM'
         required: true
-        default: 'MINGW64'
+        default: 'UCRT64'
         type: choice
         options:
           - MSYS

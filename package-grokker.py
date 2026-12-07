@@ -12,7 +12,7 @@ def main() -> int:
         description="Search packages for problematic imports"
     )
     parser.add_argument(
-        "-e", "--repo", default="mingw64", help="pacman repo name to search"
+        "-e", "--repo", default="ucrt64", help="pacman repo name to search"
     )
     parser.add_argument(
         "-p", "--package", required=True, help="package from which to find dependents"

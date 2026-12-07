@@ -6,7 +6,7 @@ on:
       msystem:
         description: 'Sync database to search for reverse dependencies'
         required: false
-        default: 'MINGW64'
+        default: 'UCRT64'
         type: string
 
       continue-on-artifact-error:

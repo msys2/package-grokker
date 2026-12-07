@@ -7,7 +7,7 @@ on:
         description: 'pacman repo name to search'
         required: true
 
-        default: 'mingw64'
+        default: 'ucrt64'
       package:
         description: 'package from which to find dependents'
         required: true
