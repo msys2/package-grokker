@@ -233,6 +233,7 @@ def pefile_set_max_import_symbols(max_symbols: int):
             _pefile_refcount -= 1
             if _pefile_refcount == 0 and _pefile_orig_max_import_symbols is not None:
                 pefile.MAX_IMPORT_SYMBOLS = _pefile_orig_max_import_symbols  # ty: ignore[invalid-assignment]
+                _pefile_orig_max_import_symbols = None
 
 
 def _emit_pe_warnings(member_name: str, pe: pefile.PE, verbose: int) -> None:
