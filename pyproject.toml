@@ -18,7 +18,6 @@ Source = "https://github.com/msys2/package-grokker"
 dev = [
   # Tests
   "pytest>=9.2.0,<10",
-  "pytest-cov>=7.1.0,<8",
   # Linting
   "ruff>=0.17.6,<1",
   "ty>=1.2.0,<2",
@@ -41,13 +40,9 @@ only-include = ["grokkermod.py"]
 # packages = ["grokker"]
 
 [tool.pytest]
+# Automatically show extra test info
+addopts = ["-v"]
 minversion = "9.0"
-# Automatically show extra test info, fail if coverage drops, and output a terminal coverage report
-addopts = ["-v", "--cov=grokker", "--cov-branch", "--cov-report=term-missing"]
-testpaths = ["tests"]
-
-[tool.pytest.ini_options]
-addopts = "-ra"
 testpaths = ["tests"]
 
 [tool.ruff]
