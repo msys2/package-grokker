@@ -26,6 +26,8 @@ on:
         required: false
         type: string
 
+permissions: {}
+
 jobs:
   package-grokker:
     runs-on: ubuntu-latest

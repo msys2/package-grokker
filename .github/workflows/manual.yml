@@ -20,6 +20,8 @@ on:
         description: 'problematic symbol(s)'
         required: false
 
+permissions: {}
+
 jobs:
   checker:
     runs-on: ubuntu-latest

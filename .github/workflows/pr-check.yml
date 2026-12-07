@@ -21,6 +21,8 @@ on:
         description: 'PR number'
         required: true
 
+permissions: {}
+
 jobs:
   checker:
     runs-on: ubuntu-latest

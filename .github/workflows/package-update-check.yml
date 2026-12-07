@@ -20,6 +20,8 @@ on:
         description: 'url to new package version'
         required: true
 
+permissions: {}
+
 jobs:
   checker:
     runs-on: ubuntu-latest
