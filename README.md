@@ -154,8 +154,8 @@ python package-grokker.py \
 ### Requirements
 
 * Python 3.15+
+* uv 0.13+
 * prek 0.6+
-* Dependencies listed in `requirements.txt`
 
 ### Setup pre-commit hooks
 
@@ -167,10 +167,10 @@ prek install
 
 ### Install dependencies
 
-```shell
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
+This will install project's dependencies
+
+```bash
+uv sync
 ```
 
 ### Basic workflow
@@ -181,12 +181,26 @@ prek
 
 # Run all pre-commit checks
 prek --all-files
+
+# Run format
+uv run ruff format --check .
+
+# Run lint
+uv run ruff check .
+
+# Run typecheck
+uv run ty check
+
+# Run tests
+uv run pytest
 ```
 
-### Tests
+### Building
 
-The unit tests stub HTTP downloads and pacman databases, so they run without network access or a local mirror:
+Build both sdist and wheel package:
 
-```shell
-python -m unittest discover -s tests -v
+```bash
+uv run build
 ```
+
+The output will be in the `dist/` directory.
