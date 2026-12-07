@@ -4,6 +4,7 @@ import concurrent.futures
 import http.client
 import os
 import random
+import struct
 import sys
 import tarfile
 import tempfile
@@ -32,6 +33,14 @@ DEFAULT_MAX_DOWNLOAD_TIME = 300.0  # 5 minutes per attempt
 DEFAULT_TAR_RETRIES = 3
 DOWNLOAD_CHUNK_SIZE = 256 * 1024
 
+_IMPORT_DESC_STRUCT = struct.Struct("<5I")
+_THUNK_STRUCT_32 = struct.Struct("<I")
+_THUNK_STRUCT_64 = struct.Struct("<Q")
+_DESC_CHUNK_ENTRIES = 64
+_THUNK_CHUNK_ENTRIES = 512
+_MAX_IMPORT_DESCRIPTORS = 4096
+_MAX_IMPORT_THUNKS = 0x10000
+
 RETRYABLE_HTTP_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
 ARCHIVE_ERRORS = (tarfile.TarError, ZstdError, EOFError)
 REPO_OPEN_ERRORS = (
@@ -58,6 +67,147 @@ class IncompleteDownloadError(OSError):
 class PackageFailure:
     package: str
     reason: str
+
+
+def _descriptor_imports_any_symbol(
+    pe: pefile.PE,
+    oft: int,
+    ft: int,
+    problem_symbols: set[bytes],
+    thunk_struct: struct.Struct,
+    ordinal_flag: int,
+) -> bool | None:
+    """Scan a single IMAGE_IMPORT_DESCRIPTOR's ILT/IAT for problem_symbols.
+
+    Returns True on match, False if cleanly scanned with no match, or None to
+    fall back to pefile's full parser.
+    """
+    thunk_rva = oft or ft
+    if not thunk_rva:
+        return False
+
+    entry_size = thunk_struct.size
+    chunk_bytes = entry_size * _THUNK_CHUNK_ENTRIES
+    seen = 0
+
+    while seen < _MAX_IMPORT_THUNKS:
+        try:
+            raw = pe.get_data(thunk_rva, chunk_bytes)
+        except pefile.PEFormatError:
+            return None
+
+        aligned = len(raw) - (len(raw) % entry_size)
+        if aligned == 0:
+            return None
+
+        for (thunk,) in thunk_struct.iter_unpack(raw[:aligned]):
+            if thunk == 0:
+                if seen == 0 and oft and ft and oft != ft:
+                    return None
+                return False
+            seen += 1
+            if seen > _MAX_IMPORT_THUNKS:
+                return None
+            if thunk & ordinal_flag:
+                continue
+            try:
+                sym_name = pe.get_string_at_rva(thunk + 2)
+            except pefile.PEFormatError:
+                return None
+            if not sym_name:
+                return None
+            if sym_name in problem_symbols:
+                return True
+
+        thunk_rva += aligned
+
+    return None
+
+
+def _has_problematic_import_fast(
+    pe: pefile.PE,
+    problem_dlls: Mapping[bytes, set[bytes]],
+) -> bool | None:
+    """Fast-path import check reading only IMAGE_IMPORT_DESCRIPTORs and
+    thunks for matching DLLs.
+
+    Returns True on match, False on confirmed non-match, or None to fall back
+    to pe.parse_data_directories().
+    """
+    opt_header = getattr(pe, "OPTIONAL_HEADER", None)
+    data_dirs = getattr(opt_header, "DATA_DIRECTORY", None)
+    if not isinstance(data_dirs, list):
+        return None
+
+    import_idx = pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"]
+    if len(data_dirs) <= import_idx:
+        return False
+
+    import_rva = getattr(data_dirs[import_idx], "VirtualAddress", None)
+    if not isinstance(import_rva, int):
+        return None
+    if import_rva == 0:
+        return False
+
+    pe_type = getattr(pe, "PE_TYPE", None)
+    if pe_type == pefile.OPTIONAL_HEADER_MAGIC_PE_PLUS:
+        thunk_struct = _THUNK_STRUCT_64
+        ordinal_flag = 1 << 63
+    elif pe_type == pefile.OPTIONAL_HEADER_MAGIC_PE:
+        thunk_struct = _THUNK_STRUCT_32
+        ordinal_flag = 1 << 31
+    else:
+        return None
+
+    desc_rva = import_rva
+    desc_size = _IMPORT_DESC_STRUCT.size
+    desc_chunk_bytes = desc_size * _DESC_CHUNK_ENTRIES
+    seen_descs = 0
+
+    while seen_descs < _MAX_IMPORT_DESCRIPTORS:
+        try:
+            raw = pe.get_data(desc_rva, desc_chunk_bytes)
+        except pefile.PEFormatError:
+            return None
+
+        aligned = len(raw) - (len(raw) % desc_size)
+        if aligned == 0:
+            return None
+
+        for oft, ts, fc, name_rva, ft in _IMPORT_DESC_STRUCT.iter_unpack(raw[:aligned]):
+            if not (oft or ts or fc or name_rva or ft):
+                return False
+            seen_descs += 1
+            if seen_descs > _MAX_IMPORT_DESCRIPTORS:
+                return None
+
+            if name_rva and (oft or ft):
+                try:
+                    dll_name = pe.get_string_at_rva(name_rva)
+                except pefile.PEFormatError:
+                    return None
+                if not dll_name:
+                    return None
+                problem_symbols = problem_dlls.get(dll_name.lower())
+                if problem_symbols is not None:
+                    if not problem_symbols:
+                        return True
+                    match = _descriptor_imports_any_symbol(
+                        pe,
+                        oft,
+                        ft,
+                        problem_symbols,
+                        thunk_struct,
+                        ordinal_flag,
+                    )
+                    if match is True:
+                        return True
+                    if match is None:
+                        return None
+
+        desc_rva += aligned
+
+    return None
 
 
 def _backoff_delay(attempt: int, base: float = 1.0) -> float:
@@ -281,6 +431,8 @@ class ProblematicImportSearcher:
 
     def _scan_package(self, pkg, expected_pe_files: set[str] | None = None):
         remaining = set(expected_pe_files) if expected_pe_files is not None else None
+        if remaining is not None and not remaining:
+            return None
 
         with self._open_package(pkg) as pkgfile, _open_tar(fileobj=pkgfile) as tar:
             for entry in tar:
@@ -302,32 +454,41 @@ class ProblematicImportSearcher:
                                     )
                                 ) as pe,
                             ):
-                                with pefile_set_max_import_symbols(0x10000):
-                                    pe.parse_data_directories(
-                                        directories=[
-                                            pefile.DIRECTORY_ENTRY[
-                                                "IMAGE_DIRECTORY_ENTRY_IMPORT"
+                                fast_match = _has_problematic_import_fast(
+                                    pe, self.problem_dlls
+                                )
+                                if fast_match is True:
+                                    _emit_pe_warnings(entry.name, pe, self.verbose)
+                                    return pkg
+                                if fast_match is False:
+                                    _emit_pe_warnings(entry.name, pe, self.verbose)
+                                else:
+                                    with pefile_set_max_import_symbols(0x10000):
+                                        pe.parse_data_directories(
+                                            directories=[
+                                                pefile.DIRECTORY_ENTRY[
+                                                    "IMAGE_DIRECTORY_ENTRY_IMPORT"
+                                                ]
                                             ]
-                                        ]
-                                    )
+                                        )
 
-                                _emit_pe_warnings(entry.name, pe, self.verbose)
+                                    _emit_pe_warnings(entry.name, pe, self.verbose)
 
-                                for imp_entry in getattr(
-                                    pe, "DIRECTORY_ENTRY_IMPORT", ()
-                                ):
-                                    problem_symbols = self.problem_dlls.get(
-                                        imp_entry.dll.lower()
-                                    )
-                                    if problem_symbols is not None:
-                                        if not problem_symbols:
-                                            return pkg
-                                        for imp in imp_entry.imports:
-                                            if (
-                                                imp.name is not None
-                                                and imp.name in problem_symbols
-                                            ):
+                                    for imp_entry in getattr(
+                                        pe, "DIRECTORY_ENTRY_IMPORT", ()
+                                    ):
+                                        problem_symbols = self.problem_dlls.get(
+                                            imp_entry.dll.lower()
+                                        )
+                                        if problem_symbols is not None:
+                                            if not problem_symbols:
                                                 return pkg
+                                            for imp in imp_entry.imports:
+                                                if (
+                                                    imp.name is not None
+                                                    and imp.name in problem_symbols
+                                                ):
+                                                    return pkg
                         except pefile.PEFormatError:
                             pass
 
