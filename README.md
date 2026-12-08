@@ -32,6 +32,11 @@ Removed non-`.dll` binaries (such as `.exe`, `.pyd`, `.so`, or `.oct`) that expo
     # Accepted values: 'true', 'false'
     # Default: 'true'
     fail-on-rebuild: ''
+
+    # Upload the JSON report as an artifact with this name (see "JSON report" below).
+    # Must be unique within the workflow run, e.g. include the repo name in a matrix.
+    # Default: '', so no report is written or uploaded
+    report-artifact: ''
 ```
 
 ### Common scenario
@@ -71,6 +76,20 @@ jobs:
 By default, if one or more reverse dependencies need rebuilding, the action emits a `::error::` annotation summarizing affected packages and fails the step with exit status 2. Set `fail-on-rebuild: 'false'` to list affected packages without failing the job.
 
 Per-package download or archive failures do not abort the rest of the scan; all failures are summarized at the end with `::error::` annotations and the step exits with status `1`.
+
+### Saving the report
+
+Set `report-artifact` to keep the [JSON report](#json-report) of each run. It is uploaded even when the scan fails or flags packages, because that is when it is needed:
+
+```yaml
+      - uses: msys2/package-grokker/grok-artifacts@v0.1.0
+        with:
+          repo: ${{ matrix.repo }}
+          path: artifacts
+          report-artifact: grokker-report-${{ matrix.repo }}
+```
+
+Without `report-artifact` the action runs exactly as before and writes nothing extra.
 
 ## CLI Usage
 
