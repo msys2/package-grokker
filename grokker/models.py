@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Protocol
 
 
@@ -9,6 +10,42 @@ from typing import Protocol
 class PackageFailure:
     package: str
     reason: str
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class RemovedExports:
+    """What the new package builds no longer provide, keyed by lowercase DLL file name.
+
+    An empty symbol set means the whole DLL is gone, so any import of it breaks.
+    Deeply immutable on purpose: one instance is shared by all scanner threads (free-threaded Python).
+    """
+
+    by_dll: Mapping[bytes, frozenset[bytes]]
+
+    def __init__(self, by_dll: Mapping[bytes, Iterable[bytes]] | None = None) -> None:
+        frozen = {dll: frozenset(symbols) for dll, symbols in (by_dll or {}).items()}
+        object.__setattr__(self, "by_dll", MappingProxyType(frozen))
+
+    def __bool__(self) -> bool:
+        return bool(self.by_dll)
+
+    @classmethod
+    def combine(cls, parts: Iterable[RemovedExports]) -> RemovedExports:
+        merged: dict[bytes, frozenset[bytes]] = {}
+
+        for part in parts:
+            for dll, symbols in part.by_dll.items():
+                previous = merged.get(dll)
+
+                if previous is None:
+                    merged[dll] = symbols
+                elif not previous or not symbols:
+                    # Whole-DLL removal supersedes any list of single symbols.
+                    merged[dll] = frozenset()
+                else:
+                    merged[dll] = previous | symbols
+
+        return cls(merged)
 
 
 class SyncDatabase(Protocol):
