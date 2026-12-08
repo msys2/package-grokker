@@ -42,7 +42,7 @@ runs:
         repo: ${{ inputs.repo }}
         packagepath: ${{ inputs.path }}
         fail_on_rebuild: ${{ inputs.fail-on-rebuild }}
-        report_artifact: ${{ inputs.report-artifact }}
+        report_artifact: 'test-report'
         report_path: ${{ runner.temp }}/grokker-report.json
       run: |
         . grokker_venv/bin/activate
@@ -58,12 +58,13 @@ runs:
         if [ -n "${report_artifact}" ]; then
           args+=(--json-report "${report_path}")
         fi
+        args+=(--json-report "${report_path}")
         python -u -P -m grokker "${args[@]}" -v -e "${repo,,}" artifact_dir "${packagepath}"
 
     # Also runs when the scan failed: the report is most useful exactly then
     - name: Upload report
-      if: ${{ !cancelled() && inputs.report-artifact != '' }}
+      if: ${{ !cancelled() && 'test-report' != '' }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
-        name: ${{ inputs.report-artifact }}
+        name: 'test-report'
         path: ${{ runner.temp }}/grokker-report.json
