@@ -74,7 +74,7 @@ def print_removed_symbols(problem_dll_symbols: dict[bytes, set[bytes]]) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Search packages for problematic imports")
+    parser = argparse.ArgumentParser(prog="package-grokker", description="Search packages for problematic imports")
     parser.add_argument("-e", "--repo", default="ucrt64", help="pacman repo name to search")
     parser.add_argument("-l", "--local-mirror", type=Path, help="root directory of local mirror")
     parser.add_argument(

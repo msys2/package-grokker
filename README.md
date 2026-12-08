@@ -82,6 +82,8 @@ Compares updated package archives against existing repository versions, computes
 python -m grokker [options] <subcommand> ...
 ```
 
+Installing the package also provides a `package-grokker` command that is equivalent to `python -m grokker`.
+
 **Global options:**
 
 * `-e`, `--repo` - pacman repository name to search (default: `ucrt64`; e.g. `ucrt64`, `clang64`, `clangarm64`, `msys`)
