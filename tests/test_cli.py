@@ -11,7 +11,7 @@ from unittest import mock
 import pacdb
 from grokker import cli
 
-from test_regressions import FakePE, FakePkg, FakeRepo, make_fake_pe, write_pkg_archive
+from support import FakePE, FakePkg, FakeRepo, make_fake_pe, write_pkg_archive
 
 
 class CliHarness(unittest.TestCase):
@@ -162,6 +162,176 @@ class ModuleEntrypointTests(unittest.TestCase):
 
     def test_subcommand_is_required(self) -> None:
         self.assertEqual(self.run_module("-e", "ucrt64").returncode, 2)
+
+
+class CliSubcommandTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmpdir = Path(self._tmp.name)
+
+        pe_patcher = mock.patch("grokker.pe_inspect.pefile.PE", FakePE)
+        pe_patcher.start()
+        self.addCleanup(pe_patcher.stop)
+
+        self.mirror_repo_dir = self.tmpdir / "mirror" / "mingw" / "ucrt64"
+        self.mirror_repo_dir.mkdir(parents=True)
+
+        self.lib_pkg = FakePkg(
+            name="mingw-w64-ucrt-x86_64-libfoo",
+            base="mingw-w64-libfoo",
+            filename="mingw-w64-ucrt-x86_64-libfoo-1.0-1-any.pkg.tar.zst",
+            files=["ucrt64/bin/libfoo-1.dll"],
+            requiredby=[
+                "mingw-w64-ucrt-x86_64-consumer-hit",
+                "mingw-w64-ucrt-x86_64-consumer-ok",
+            ],
+        )
+        self.hit_pkg = FakePkg(
+            name="mingw-w64-ucrt-x86_64-consumer-hit",
+            base="mingw-w64-consumer-hit",
+            filename="mingw-w64-ucrt-x86_64-consumer-hit-1.0-1-any.pkg.tar.zst",
+            files=["ucrt64/bin/hit.exe"],
+        )
+        self.ok_pkg = FakePkg(
+            name="mingw-w64-ucrt-x86_64-consumer-ok",
+            base="mingw-w64-consumer-ok",
+            filename="mingw-w64-ucrt-x86_64-consumer-ok-1.0-1-any.pkg.tar.zst",
+            files=["ucrt64/bin/ok.exe"],
+        )
+        self.repo = FakeRepo([self.lib_pkg, self.hit_pkg, self.ok_pkg])
+
+        assert self.lib_pkg.filename is not None
+        write_pkg_archive(
+            self.mirror_repo_dir / self.lib_pkg.filename,
+            {"ucrt64/bin/libfoo-1.dll": make_fake_pe(exports=["foo_keep", "foo_removed"])},
+        )
+        assert self.hit_pkg.filename is not None
+        write_pkg_archive(
+            self.mirror_repo_dir / self.hit_pkg.filename,
+            {"ucrt64/bin/hit.exe": make_fake_pe(imports={"libfoo-1.dll": ["foo_removed"]})},
+        )
+        assert self.ok_pkg.filename is not None
+        write_pkg_archive(
+            self.mirror_repo_dir / self.ok_pkg.filename,
+            {"ucrt64/bin/ok.exe": make_fake_pe(imports={"libfoo-1.dll": ["foo_keep"]})},
+        )
+
+    def _run_cli(self, argv: list[str]) -> tuple[int, str, str]:
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        exit_code = 0
+
+        with (
+            mock.patch.object(pacdb, "Database", return_value=self.repo),
+            mock.patch.object(sys, "stdout", stdout),
+            mock.patch.object(sys, "stderr", stderr),
+        ):
+            try:
+                exit_code = cli.main(argv)
+            except SystemExit as exc:
+                exit_code = 0 if exc.code is None else int(exc.code)
+
+        return exit_code, stdout.getvalue(), stderr.getvalue()
+
+    def test_search_cli_matches_specific_symbol_and_exits_0(self) -> None:
+        code, stdout, _stderr = self._run_cli(
+            [
+                "-e",
+                "ucrt64",
+                "-l",
+                str(self.tmpdir / "mirror"),
+                "search",
+                "-p",
+                "mingw-w64-ucrt-x86_64-libfoo",
+                "-d",
+                "libfoo-1.dll",
+                "foo_removed",
+            ],
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(stdout.strip().splitlines(), ["mingw-w64-consumer-hit"])
+
+    def test_search_cli_without_symbols_matches_any_import_of_the_dll(self) -> None:
+        code, stdout, _stderr = self._run_cli(
+            [
+                "-e",
+                "ucrt64",
+                "-l",
+                str(self.tmpdir / "mirror"),
+                "search",
+                "-p",
+                "mingw-w64-ucrt-x86_64-libfoo",
+                "-d",
+                "LibFoo-1.dll",
+            ],
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            sorted(stdout.strip().splitlines()),
+            ["mingw-w64-consumer-hit", "mingw-w64-consumer-ok"],
+        )
+
+    def test_search_cli_can_opt_in_to_failing_on_matches(self) -> None:
+        code, _stdout, stderr = self._run_cli(
+            [
+                "--fail-on-rebuild",
+                "-e",
+                "ucrt64",
+                "-l",
+                str(self.tmpdir / "mirror"),
+                "search",
+                "-p",
+                "mingw-w64-ucrt-x86_64-libfoo",
+                "-d",
+                "libfoo-1.dll",
+                "foo_removed",
+            ],
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("1 package(s) need rebuilding", stderr)
+
+    def test_artifact_dir_cli(self) -> None:
+        artifact_dir = self.tmpdir / "artifacts"
+        write_pkg_archive(
+            artifact_dir / "mingw-w64-ucrt-x86_64-libfoo-2.0-1-any.pkg.tar.zst",
+            {"ucrt64/bin/libfoo-1.dll": make_fake_pe(exports=["foo_keep"])},
+        )
+
+        code, stdout, stderr = self._run_cli(
+            [
+                "-e",
+                "ucrt64",
+                "-l",
+                str(self.tmpdir / "mirror"),
+                "artifact_dir",
+                str(artifact_dir),
+            ],
+        )
+        self.assertEqual(code, 2, msg=f"stderr:\n{stderr}\nstdout:\n{stdout}")
+        self.assertEqual(stdout.strip().splitlines(), ["mingw-w64-consumer-hit"])
+
+    def test_compare_urls_cli_with_pkg_placeholder(self) -> None:
+        new_pkg = write_pkg_archive(
+            self.tmpdir / "mingw-w64-ucrt-x86_64-libfoo-2.0-1-any.pkg.tar.zst",
+            {"ucrt64/bin/libfoo-1.dll": make_fake_pe(exports=["foo_keep"])},
+        )
+
+        code, stdout, stderr = self._run_cli(
+            [
+                "-e",
+                "ucrt64",
+                "-l",
+                str(self.tmpdir / "mirror"),
+                "compare_urls",
+                "-p",
+                "mingw-w64-ucrt-x86_64-libfoo",
+                "@PKG@",
+                new_pkg.as_uri(),
+            ],
+        )
+        self.assertEqual(code, 2, msg=f"stderr:\n{stderr}\nstdout:\n{stdout}")
+        self.assertEqual(stdout.strip().splitlines(), ["mingw-w64-consumer-hit"])
 
 
 if __name__ == "__main__":

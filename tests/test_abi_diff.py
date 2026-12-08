@@ -1,23 +1,128 @@
 from __future__ import annotations
 
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
-from grokker import cli, scanner
+from grokker import abi_diff, cli, errors, scanner
+from grokker.models import RemovedExports
 
-from test_cli_compat import CliHarness
-from test_regressions import make_fake_pe, write_pkg_archive
+from support import (
+    FakePE,
+    make_fake_pe,
+    start_file_server,
+    write_pkg_archive,
+)
+from test_cli import CliHarness
 
 NEW_LIBFOO = "ucrt64/bin/libfoo-1.dll"
+
+
+class RemovedExportsDiffTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmpdir = Path(self._tmp.name)
+
+        pe_patcher = mock.patch("grokker.pe_inspect.pefile.PE", FakePE)
+        pe_patcher.start()
+        self.addCleanup(pe_patcher.stop)
+
+    def test_no_removed_exports_returns_empty(self) -> None:
+        old_pkg = write_pkg_archive(
+            self.tmpdir / "old.pkg.tar.zst",
+            {"ucrt64/bin/libfoo-1.dll": make_fake_pe(exports=["foo_a", "foo_b"])},
+        )
+        new_pkg = write_pkg_archive(
+            self.tmpdir / "new.pkg.tar.zst",
+            {"ucrt64/bin/libfoo-1.dll": make_fake_pe(exports=["foo_a", "foo_b", "foo_c"])},
+        )
+
+        diff = abi_diff.removed_exports(old_pkg.as_uri(), new_pkg.as_uri())
+        self.assertFalse(diff)
+
+    def test_detects_removed_symbols(self) -> None:
+        old_pkg = write_pkg_archive(
+            self.tmpdir / "old.pkg.tar.zst",
+            {"ucrt64/bin/LibFoo-1.dll": make_fake_pe(exports=["foo_keep", "foo_gone_1", "foo_gone_2"])},
+        )
+        new_pkg = write_pkg_archive(
+            self.tmpdir / "new.pkg.tar.zst",
+            {"ucrt64/bin/LibFoo-1.dll": make_fake_pe(exports=["foo_keep"])},
+        )
+
+        diff = abi_diff.removed_exports(old_pkg.as_uri(), new_pkg.as_uri())
+        self.assertEqual(diff, RemovedExports({b"libfoo-1.dll": {b"foo_gone_1", b"foo_gone_2"}}))
+
+    def test_detects_removed_or_soname_bumped_dll(self) -> None:
+        old_pkg = write_pkg_archive(
+            self.tmpdir / "old.pkg.tar.zst",
+            {"ucrt64/bin/libfoo-1.dll": make_fake_pe(exports=["foo_a"])},
+        )
+        new_pkg = write_pkg_archive(
+            self.tmpdir / "new.pkg.tar.zst",
+            {"ucrt64/bin/libfoo-2.dll": make_fake_pe(exports=["foo_a"])},
+        )
+
+        diff = abi_diff.removed_exports(old_pkg.as_uri(), new_pkg.as_uri())
+        self.assertEqual(diff, RemovedExports({b"libfoo-1.dll": ()}))
+
+    def test_handles_xz_archives_and_non_pe_files(self) -> None:
+        old_pkg = write_pkg_archive(
+            self.tmpdir / "old.pkg.tar.xz",
+            {
+                "ucrt64/bin/libbar.dll": make_fake_pe(exports=["bar_old", "bar_ok"]),
+                "ucrt64/bin/fake.dll": b"not actually a PE binary",
+                "ucrt64/bin/no_exports.dll": make_fake_pe(exports=None),
+                "ucrt64/share/doc/readme.txt": b"docs",
+            },
+            fmt="xz",
+        )
+        new_pkg = write_pkg_archive(
+            self.tmpdir / "new.pkg.tar.xz",
+            {
+                "ucrt64/bin/libbar.dll": make_fake_pe(exports=["bar_ok"]),
+                "ucrt64/bin/no_exports.dll": make_fake_pe(exports=None),
+            },
+            fmt="xz",
+        )
+
+        diff = abi_diff.removed_exports(old_pkg.as_uri(), new_pkg.as_uri())
+        self.assertEqual(diff, RemovedExports({b"libbar.dll": {b"bar_old"}}))
+
+    def test_diff_over_http(self) -> None:
+        write_pkg_archive(
+            self.tmpdir / "old.pkg.tar.zst",
+            {"ucrt64/bin/libnet.dll": make_fake_pe(exports=["net_v1", "net_v2"])},
+        )
+        write_pkg_archive(
+            self.tmpdir / "new.pkg.tar.zst",
+            {"ucrt64/bin/libnet.dll": make_fake_pe(exports=["net_v2"])},
+        )
+
+        server, base_url = start_file_server(self.tmpdir)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        diff = abi_diff.removed_exports(
+            f"{base_url}/old.pkg.tar.zst",
+            f"{base_url}/new.pkg.tar.zst",
+        )
+        self.assertEqual(diff, RemovedExports({b"libnet.dll": {b"net_v1"}}))
+
+    def test_missing_local_file_url_raises_package_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            missing_uri = (Path(tmpdir) / "does-not-exist.pkg.tar.zst").as_uri()
+            with self.assertRaises(errors.PackageError):
+                abi_diff.removed_exports(missing_uri, missing_uri)
 
 
 class AbiDiffGateTests(CliHarness):
     """Only a real export removal may trigger the (expensive) downstream scan."""
 
     def run_and_capture_scan(self) -> tuple[int, str, mock.MagicMock]:
-        with mock.patch.object(
-            cli, "ProblematicImportSearcher", wraps=scanner.ProblematicImportSearcher
-        ) as searcher_cls:
+        with mock.patch.object(cli, "ImportScanner", wraps=scanner.ImportScanner) as searcher_cls:
             code, stdout, _stderr = self.run_update_check(self.action_argv())
         return code, stdout, searcher_cls
 
