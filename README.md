@@ -66,7 +66,7 @@ jobs:
 ```
 
 > [!TIP]
-> The action runs `package-update-check.py` with `-v`. In GitHub Actions, the removed DLL/symbol listing is automatically collapsed into a `Removed DLLs/Symbols` log group, leaving the list of affected `pkgbase` names directly visible in the step output.
+> The action runs `python -m grokker` with `-v`. In GitHub Actions, the removed DLL/symbol listing is automatically collapsed into a `Removed DLLs/Symbols` log group, leaving the list of affected `pkgbase` names directly visible in the step output.
 
 By default, if one or more reverse dependencies need rebuilding, the action emits a `::error::` annotation summarizing affected packages and fails the step with exit status 2. Set `fail-on-rebuild: 'false'` to list affected packages without failing the job.
 
@@ -74,12 +74,12 @@ Per-package download or archive failures do not abort the rest of the scan; all 
 
 ## CLI Usage
 
-### `package-update-check.py`
+### `python -m grokker`
 
 Compares updated package archives against existing repository versions, computes removed DLLs/symbols, and reports affected `pkgbase` names.
 
 ```shell
-python package-update-check.py [options] <subcommand> ...
+python -m grokker [options] <subcommand> ...
 ```
 
 **Global options:**
@@ -87,14 +87,14 @@ python package-update-check.py [options] <subcommand> ...
 * `-e`, `--repo` - pacman repository name to search (default: `ucrt64`; e.g. `ucrt64`, `clang64`, `clangarm64`, `msys`)
 * `-l`, `--local-mirror` - root directory of a local MSYS2 mirror (`<mirror>/msys/x86_64` for `msys`, `<mirror>/mingw/<repo>` otherwise)
 * `-v`, `--verbose` - repeatable; `-v` prints removed DLLs and symbols, `-vv` also prints `pefile` parse warnings to `stderr`
-* `--fail-on-rebuild`, `--no-fail-on-rebuild` - emit an error and exit with status 2 when reverse dependencies need rebuilding (enabled by default)
+* `--fail-on-rebuild`, `--no-fail-on-rebuild` - emit an error and exit with status 2 when reverse dependencies need rebuilding (enabled by default, except for `search`)
 
 #### Check a directory of built artifacts
 
 Compares every `*.pkg.tar.*` file in a directory (ignoring `.sig` files) against the current version in the sync database:
 
 ```shell
-python package-update-check.py -e ucrt64 -v artifact_dir ./artifacts
+python -m grokker -e ucrt64 -v artifact_dir ./artifacts
 ```
 
 #### Compare two package URLs
@@ -102,7 +102,7 @@ python package-update-check.py -e ucrt64 -v artifact_dir ./artifacts
 Compares two specific package archives for a given package. Use `@PKG@` as a placeholder for the version currently in the sync database (or local mirror):
 
 ```shell
-python package-update-check.py -e ucrt64 -v compare_urls \
+python -m grokker -e ucrt64 -v compare_urls \
   -p mingw-w64-ucrt64-x86_64-libfoo \
   @PKG@ \
   https://example.invalid/mingw-w64-ucrt64-x86_64-libfoo-2.0.0-1-any.pkg.tar.zst
@@ -111,39 +111,28 @@ python package-update-check.py -e ucrt64 -v compare_urls \
 > [!TIP]
 > Both `http(s)://` and `file://` URLs are supported. When `--local-mirror` is provided, `@PKG@` and dependency downloads read directly from disk instead of fetching over the network.
 
----
+#### Search for importers of specific DLLs/symbols
 
-### `package-grokker.py`
-
-Searches reverse dependencies of a package for binaries importing specific DLLs and, optionally, specific symbols.
+Searches reverse dependencies of a package for binaries importing specific DLLs and, optionally, specific symbols, without comparing package versions. Exits `0` after listing matches unless `--fail-on-rebuild` is given before the subcommand.
 
 ```shell
-python package-grokker.py [options] -p <package> -d <dll> [symbol ...]
+python -m grokker [options] search -p <package> -d <dll> [symbol ...]
 ```
 
-**Options:**
-
-* `-e`, `--repo` - pacman repository name to search (default: `ucrt64`)
 * `-p`, `--package` - package from which to find reverse dependents (required)
 * `-d`, `--dll` - DLL name to check; repeatable, case-insensitive (required)
-* `-l`, `--local-mirror` - root directory of a local MSYS2 mirror
-* `-v`, `--verbose` - repeatable; `-vv` prints `pefile` parse warnings to `stderr`
-* `symbol` - zero or more exported symbol names to match; if omitted, matches any binary that imports the specified DLL(s)
-
-#### Examples
+* `symbol` - zero or more symbol names to match; if omitted, matches any binary that imports the specified DLL(s)
 
 Find every package in `clang64` that imports `libfoo-1.dll` (e.g. before a soname bump):
 
 ```shell
-python package-grokker.py -e clang64 -p mingw-w64-clang-x86_64-foo -d libfoo-1.dll
+python -m grokker -e clang64 search -p mingw-w64-clang-x86_64-foo -d libfoo-1.dll
 ```
 
 Find packages importing specific removed symbols from a DLL using a local mirror:
 
 ```shell
-python package-grokker.py \
-  -e ucrt64 \
-  -l /srv/msys2-mirror \
+python -m grokker -e ucrt64 -l /srv/msys2-mirror search \
   -p mingw-w64-ucrt64-x86_64-foo \
   -d libfoo-1.dll \
   foo_old_init foo_deprecated_call

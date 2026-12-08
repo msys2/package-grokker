@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import io
-import runpy
 import subprocess
 import sys
 import tempfile
@@ -10,11 +9,9 @@ from pathlib import Path
 from unittest import mock
 
 import pacdb
+from grokker import cli
 
 from test_regressions import FakePE, FakePkg, FakeRepo, make_fake_pe, write_pkg_archive
-
-REPO_ROOT = Path(__file__).resolve().parent.parent
-UPDATE_CHECK = REPO_ROOT / "package-update-check.py"
 
 
 class CliHarness(unittest.TestCase):
@@ -76,12 +73,11 @@ class CliHarness(unittest.TestCase):
         exit_code = 0
         with (
             mock.patch.object(pacdb, "Database", return_value=self.repo),
-            mock.patch.object(sys, "argv", [str(UPDATE_CHECK), *argv]),
             mock.patch.object(sys, "stdout", stdout),
             mock.patch.object(sys, "stderr", stderr),
         ):
             try:
-                runpy.run_path(str(UPDATE_CHECK), run_name="__main__")
+                exit_code = cli.main(argv)
             except SystemExit as exc:
                 exit_code = 0 if exc.code is None else int(exc.code)
         return exit_code, stdout.getvalue(), stderr.getvalue()
@@ -144,30 +140,28 @@ class ActionInvocationTests(CliHarness):
         self.assertIn("mingw-w64-x86_64-libfoo: export diff failed:", stderr)
 
 
-class HelpSignatureTests(unittest.TestCase):
+class ModuleEntrypointTests(unittest.TestCase):
+    """Mirrors the action.yml invocation: `python -u -P -m grokker ...` from an unrelated cwd."""
+
+    def run_module(self, *args: str) -> subprocess.CompletedProcess[str]:
+        with tempfile.TemporaryDirectory() as cwd:
+            return subprocess.run(
+                [sys.executable, "-u", "-P", "-m", "grokker", *args],
+                capture_output=True,
+                text=True,
+                check=False,
+                cwd=cwd,
+            )
+
     def test_help_lists_action_flags_and_subcommands(self) -> None:
-        result = subprocess.run(
-            [sys.executable, "-u", str(UPDATE_CHECK), "--help"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        result = self.run_module("--help")
 
         self.assertEqual(result.returncode, 0, msg=result.stderr)
-        for token in ("-e", "--repo", "-l", "--local-mirror", "-v", "--fail-on-rebuild", "--no-fail-on-rebuild"):
+        for token in ("--repo", "--local-mirror", "--verbose", "--no-fail-on-rebuild", "compare_urls", "artifact_dir"):
             self.assertIn(token, result.stdout)
-        self.assertIn("compare_urls", result.stdout)
-        self.assertIn("artifact_dir", result.stdout)
 
     def test_subcommand_is_required(self) -> None:
-        result = subprocess.run(
-            [sys.executable, "-u", str(UPDATE_CHECK), "-e", "ucrt64"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-
-        self.assertEqual(result.returncode, 2)
+        self.assertEqual(self.run_module("-e", "ucrt64").returncode, 2)
 
 
 if __name__ == "__main__":

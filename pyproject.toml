@@ -35,7 +35,7 @@ exclude = [
 ]
 
 [tool.hatch.build.targets.wheel]
-only-include = ["grokkermod.py", "grokker"]
+packages = ["grokker"]
 
 [tool.pytest]
 # Automatically show extra test info

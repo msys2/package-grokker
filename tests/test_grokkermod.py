@@ -16,9 +16,9 @@ from email.message import Message
 from pathlib import Path
 from unittest import mock
 
-import grokkermod
 import pefile
-from grokker import pe_inspect
+from grokker import abi_diff, cli, models, pe_inspect, scanner
+from grokker import repo as repo_mod
 
 
 class FakeHTTPResponse:
@@ -96,7 +96,7 @@ class DownloadToTempfileTests(unittest.TestCase):
             headers={"Content-Length": str(len(payload))},
         )
 
-        with grokkermod.download_to_tempfile("https://example.test/pkg.tar.zst") as tmp:
+        with repo_mod.download_to_tempfile("https://example.test/pkg.tar.zst") as tmp:
             self.assertEqual(tmp.read(), payload)
         mock_sleep.assert_not_called()
 
@@ -109,7 +109,7 @@ class DownloadToTempfileTests(unittest.TestCase):
             FakeHTTPResponse([payload], headers={"Content-Length": "10"}),
         ]
 
-        with grokkermod.download_to_tempfile("https://example.test/pkg.tar.zst", retries=3) as tmp:
+        with repo_mod.download_to_tempfile("https://example.test/pkg.tar.zst", retries=3) as tmp:
             self.assertEqual(tmp.read(), payload)
         self.assertEqual(mock_urlopen.call_count, 2)
         self.assertEqual(mock_sleep.call_count, 1)
@@ -122,7 +122,7 @@ class DownloadToTempfileTests(unittest.TestCase):
             FakeHTTPResponse([b"ok"]),
         ]
 
-        with grokkermod.download_to_tempfile("https://example.test/pkg.tar.zst", retries=3) as tmp:
+        with repo_mod.download_to_tempfile("https://example.test/pkg.tar.zst", retries=3) as tmp:
             self.assertEqual(tmp.read(), b"ok")
         self.assertEqual(mock_urlopen.call_count, 2)
         self.assertEqual(mock_sleep.call_count, 1)
@@ -135,7 +135,7 @@ class DownloadToTempfileTests(unittest.TestCase):
             FakeHTTPResponse([b"ok"]),
         ]
 
-        with grokkermod.download_to_tempfile("https://example.test/pkg.tar.zst", retries=3) as tmp:
+        with repo_mod.download_to_tempfile("https://example.test/pkg.tar.zst", retries=3) as tmp:
             self.assertEqual(tmp.read(), b"ok")
         self.assertEqual(mock_urlopen.call_count, 2)
         self.assertEqual(mock_sleep.call_count, 1)
@@ -146,8 +146,8 @@ class DownloadToTempfileTests(unittest.TestCase):
         mock_urlopen.side_effect = [FakeHTTPResponse([b"abc"], headers={"Content-Length": "100"}) for _ in range(3)]
 
         with (
-            self.assertRaises(grokkermod.PackageGrokError) as ctx,
-            grokkermod.download_to_tempfile("https://example.test/pkg.tar.zst", retries=3),
+            self.assertRaises(repo_mod.PackageGrokError) as ctx,
+            repo_mod.download_to_tempfile("https://example.test/pkg.tar.zst", retries=3),
         ):
             pass
 
@@ -163,8 +163,8 @@ class DownloadToTempfileTests(unittest.TestCase):
         )
 
         with (
-            self.assertRaises(grokkermod.PackageGrokError) as ctx,
-            grokkermod.download_to_tempfile("https://example.test/missing", retries=3),
+            self.assertRaises(repo_mod.PackageGrokError) as ctx,
+            repo_mod.download_to_tempfile("https://example.test/missing", retries=3),
         ):
             pass
 
@@ -180,7 +180,7 @@ class DownloadToTempfileTests(unittest.TestCase):
             FakeHTTPResponse([b"ok"]),
         ]
 
-        with grokkermod.download_to_tempfile("https://example.test/pkg", retries=3) as tmp:
+        with repo_mod.download_to_tempfile("https://example.test/pkg", retries=3) as tmp:
             self.assertEqual(tmp.read(), b"ok")
         self.assertEqual(mock_urlopen.call_count, 2)
 
@@ -188,14 +188,14 @@ class DownloadToTempfileTests(unittest.TestCase):
 class ArchiveAndExportsTests(unittest.TestCase):
     def test_exports_for_package_reads_zstd_tar_via_stdlib(self) -> None:
         archive = make_tar_zst({"mingw64/bin/not_a_pe.dll": b"not a valid PE"})
-        exports = grokkermod.exports_for_package(io.BytesIO(archive))
+        exports = pe_inspect.exports_for_package(io.BytesIO(archive))
         self.assertEqual(exports, {})
 
     def test_missing_local_file_url_raises_package_grok_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             missing_uri = (Path(tmpdir) / "does-not-exist.pkg.tar.zst").as_uri()
-            with self.assertRaises(grokkermod.PackageGrokError):
-                grokkermod.diff_package_exports(missing_uri, missing_uri)
+            with self.assertRaises(repo_mod.PackageGrokError):
+                abi_diff.diff_package_exports(missing_uri, missing_uri)
 
     @mock.patch("grokker.repo.time.sleep")
     @mock.patch("grokker.repo.urlopen")
@@ -208,7 +208,7 @@ class ArchiveAndExportsTests(unittest.TestCase):
             FakeHTTPResponse([good_archive]),
         ]
 
-        searcher = grokkermod.ProblematicImportSearcher({b"foo.dll": set()})
+        searcher = scanner.ProblematicImportSearcher({b"foo.dll": set()})
         pkg = FakePkg(name="foo-app")
         result = searcher(pkg)
 
@@ -220,26 +220,26 @@ class ArchiveAndExportsTests(unittest.TestCase):
     @mock.patch("grokker.repo.urlopen")
     def test_fails_cleanly_after_repeated_corrupt_remote_archive(self, mock_urlopen, mock_sleep) -> None:
         mock_urlopen.side_effect = [
-            FakeHTTPResponse([b"not valid zstd data"]) for _ in range(grokkermod.DEFAULT_TAR_RETRIES)
+            FakeHTTPResponse([b"not valid zstd data"]) for _ in range(repo_mod.DEFAULT_TAR_RETRIES)
         ]
 
-        searcher = grokkermod.ProblematicImportSearcher({b"foo.dll": set()})
+        searcher = scanner.ProblematicImportSearcher({b"foo.dll": set()})
         pkg = FakePkg(name="broken-pkg")
 
-        with self.assertRaises(grokkermod.PackageGrokError) as ctx:
+        with self.assertRaises(repo_mod.PackageGrokError) as ctx:
             searcher(pkg)
 
         self.assertIn("corrupt/truncated archive", str(ctx.exception))
-        self.assertIn(f"after {grokkermod.DEFAULT_TAR_RETRIES} attempts", str(ctx.exception))
-        self.assertEqual(mock_urlopen.call_count, grokkermod.DEFAULT_TAR_RETRIES)
-        self.assertEqual(mock_sleep.call_count, grokkermod.DEFAULT_TAR_RETRIES - 1)
+        self.assertIn(f"after {repo_mod.DEFAULT_TAR_RETRIES} attempts", str(ctx.exception))
+        self.assertEqual(mock_urlopen.call_count, repo_mod.DEFAULT_TAR_RETRIES)
+        self.assertEqual(mock_sleep.call_count, repo_mod.DEFAULT_TAR_RETRIES - 1)
 
 
 class SearcherImmutabilityTests(unittest.TestCase):
     def test_problem_dlls_is_a_frozen_snapshot_of_the_input(self) -> None:
         symbols = {b"gone_sym"}
         source = {b"libfoo.dll": symbols}
-        searcher = grokkermod.ProblematicImportSearcher(source)
+        searcher = scanner.ProblematicImportSearcher(source)
 
         symbols.add(b"added_later")
         source[b"libbar.dll"] = set()
@@ -265,13 +265,13 @@ class DependencyTreeTests(unittest.TestCase):
 
         def handler(pkg: FakePkg):
             if pkg.name == "bad-dep":
-                raise grokkermod.PackageGrokError("download truncated (after 4 attempts)")
+                raise repo_mod.PackageGrokError("download truncated (after 4 attempts)")
             if pkg.name in ("good-dep", "make-dep"):
                 return pkg
             return None
 
-        failures: list[grokkermod.PackageFailure] = []
-        affected = set(grokkermod.grok_dependency_tree(repo, "root", handler, failures=failures))
+        failures: list[models.PackageFailure] = []
+        affected = set(scanner.grok_dependency_tree(repo, "root", handler, failures=failures))
 
         self.assertEqual(affected, {"good-base", "make-base"})
         self.assertEqual(len(failures), 1)
@@ -288,7 +288,7 @@ class DependencyTreeTests(unittest.TestCase):
         )
 
         affected = list(
-            grokkermod.grok_dependency_tree(
+            scanner.grok_dependency_tree(
                 repo,
                 "root",
                 lambda p: p if p.name != "root" else None,
@@ -299,8 +299,8 @@ class DependencyTreeTests(unittest.TestCase):
 
     def test_missing_root_package_recorded_in_failures(self) -> None:
         repo = FakeRepo([])
-        failures: list[grokkermod.PackageFailure] = []
-        affected = list(grokkermod.grok_dependency_tree(repo, "missing-pkg", lambda p: None, failures=failures))
+        failures: list[models.PackageFailure] = []
+        affected = list(scanner.grok_dependency_tree(repo, "missing-pkg", lambda p: None, failures=failures))
 
         self.assertEqual(affected, [])
         self.assertEqual(len(failures), 1)
@@ -313,14 +313,14 @@ class RepoAndHelpersTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             base = Path(tmpdir).resolve()
 
-            _, mingw_mirror = grokkermod.open_repo("clang64", tmpdir)
+            _, mingw_mirror = repo_mod.open_repo("clang64", tmpdir)
             self.assertEqual(mingw_mirror, base / "mingw" / "clang64")
             mock_db.assert_called_with(
                 "clang64",
                 filename=str(base / "mingw" / "clang64" / "clang64.files"),
             )
 
-            _, msys_mirror = grokkermod.open_repo("msys", Path(tmpdir))
+            _, msys_mirror = repo_mod.open_repo("msys", Path(tmpdir))
             self.assertEqual(msys_mirror, base / "msys" / "x86_64")
             mock_db.assert_called_with(
                 "msys",
@@ -329,15 +329,15 @@ class RepoAndHelpersTests(unittest.TestCase):
 
     def test_merge_problem_dll_symbols_empty_set_supersedes_symbols(self) -> None:
         target: dict[bytes, set[bytes]] = {}
-        grokkermod.merge_problem_dll_symbols(target, {b"a.dll": {b"sym1"}})
-        grokkermod.merge_problem_dll_symbols(target, {b"a.dll": {b"sym2"}})
+        abi_diff.merge_problem_dll_symbols(target, {b"a.dll": {b"sym1"}})
+        abi_diff.merge_problem_dll_symbols(target, {b"a.dll": {b"sym2"}})
         self.assertEqual(target[b"a.dll"], {b"sym1", b"sym2"})
 
-        grokkermod.merge_problem_dll_symbols(target, {b"a.dll": set()})
+        abi_diff.merge_problem_dll_symbols(target, {b"a.dll": set()})
         self.assertEqual(target[b"a.dll"], set())
 
         # Subsequent specific symbol should not downgrade full-DLL removal
-        grokkermod.merge_problem_dll_symbols(target, {b"a.dll": {b"sym3"}})
+        abi_diff.merge_problem_dll_symbols(target, {b"a.dll": {b"sym3"}})
         self.assertEqual(target[b"a.dll"], set())
 
     def test_pefile_max_import_symbols_thread_safe_restore(self) -> None:
@@ -345,7 +345,7 @@ class RepoAndHelpersTests(unittest.TestCase):
         barrier = threading.Barrier(4)
 
         def worker() -> None:
-            with grokkermod.pefile_set_max_import_symbols(0x10000):
+            with pe_inspect.pefile_set_max_import_symbols(0x10000):
                 barrier.wait(timeout=5)
                 self.assertGreaterEqual(pefile.MAX_IMPORT_SYMBOLS, 0x10000)
 
@@ -359,8 +359,8 @@ class RepoAndHelpersTests(unittest.TestCase):
 
     def test_report_failures_emits_escaped_gha_annotations(self) -> None:
         failures = [
-            grokkermod.PackageFailure("pkg-b", "HTTP 503\n100% failed"),
-            grokkermod.PackageFailure("pkg-a", "download truncated"),
+            models.PackageFailure("pkg-b", "HTTP 503\n100% failed"),
+            models.PackageFailure("pkg-a", "download truncated"),
         ]
         stdout_buf = io.StringIO()
         stderr_buf = io.StringIO()
@@ -370,7 +370,7 @@ class RepoAndHelpersTests(unittest.TestCase):
             mock.patch("sys.stdout", stdout_buf),
             mock.patch("sys.stderr", stderr_buf),
         ):
-            grokkermod.report_failures(failures)
+            cli.report_failures(failures)
 
         stderr_text = stderr_buf.getvalue()
         stdout_text = stdout_buf.getvalue()
@@ -391,7 +391,7 @@ class RepoAndHelpersTests(unittest.TestCase):
             mock.patch("sys.stdout", stdout_buf),
             mock.patch("sys.stderr", stderr_buf),
         ):
-            grokkermod.emit_error("repo load failed\n100%")
+            cli.emit_error("repo load failed\n100%")
 
         self.assertIn("ERROR: repo load failed\n100%", stderr_buf.getvalue())
         self.assertIn("::error::repo load failed%0A100%25", stdout_buf.getvalue())
@@ -597,7 +597,7 @@ class FastImportPreFilterTests(unittest.TestCase):
                 )
                 pe = pefile.PE(data=pe_bytes, fast_load=True)
                 try:
-                    fast = grokkermod._has_problematic_import_fast(pe, problem_dlls)
+                    fast = pe_inspect._has_problematic_import_fast(pe, problem_dlls)
                 finally:
                     pe.close()
 
@@ -630,7 +630,7 @@ class FastImportPreFilterTests(unittest.TestCase):
                 with self.subTest(pe64=pe64, case=label):
                     pe = pefile.PE(data=pe_bytes, fast_load=True)
                     try:
-                        fast = grokkermod._has_problematic_import_fast(pe, problem_dlls)
+                        fast = pe_inspect._has_problematic_import_fast(pe, problem_dlls)
                     finally:
                         pe.close()
 
@@ -646,7 +646,7 @@ class FastImportPreFilterTests(unittest.TestCase):
         problem_dlls = {b"libfoo.dll": {b"broken_sym"}}
         pe = pefile.PE(data=pe_bytes, fast_load=True)
         try:
-            fast = grokkermod._has_problematic_import_fast(pe, problem_dlls)
+            fast = pe_inspect._has_problematic_import_fast(pe, problem_dlls)
         finally:
             pe.close()
 
@@ -657,7 +657,7 @@ class FastImportPreFilterTests(unittest.TestCase):
         pe_bytes = make_pe([], pe64=True)
         pe = pefile.PE(data=pe_bytes, fast_load=True)
         try:
-            fast = grokkermod._has_problematic_import_fast(pe, {b"libfoo.dll": set()})
+            fast = pe_inspect._has_problematic_import_fast(pe, {b"libfoo.dll": set()})
         finally:
             pe.close()
 
@@ -665,7 +665,7 @@ class FastImportPreFilterTests(unittest.TestCase):
 
     def test_returns_none_for_fallback_cases(self) -> None:
         # Non-PE / mocked PE without OPTIONAL_HEADER.DATA_DIRECTORY
-        self.assertIsNone(grokkermod._has_problematic_import_fast(mock.Mock(), {b"libfoo.dll": set()}))
+        self.assertIsNone(pe_inspect._has_problematic_import_fast(mock.Mock(), {b"libfoo.dll": set()}))
 
         # Empty ILT while IAT holds the real thunks -> defer to pefile
         pe_bytes = make_pe(
@@ -675,7 +675,7 @@ class FastImportPreFilterTests(unittest.TestCase):
         )
         pe = pefile.PE(data=pe_bytes, fast_load=True)
         try:
-            fast = grokkermod._has_problematic_import_fast(pe, {b"libfoo.dll": {b"broken_sym"}})
+            fast = pe_inspect._has_problematic_import_fast(pe, {b"libfoo.dll": {b"broken_sym"}})
         finally:
             pe.close()
 
@@ -695,7 +695,7 @@ class ProblematicImportSearcherFastPathTests(unittest.TestCase):
             FakeHTTPResponse([miss_archive]),
         ]
 
-        searcher = grokkermod.ProblematicImportSearcher({b"libfoo.dll": {b"gone_sym"}})
+        searcher = scanner.ProblematicImportSearcher({b"libfoo.dll": {b"gone_sym"}})
         hit_pkg = FakePkg(name="hit-pkg")
         miss_pkg = FakePkg(name="miss-pkg")
 
@@ -713,7 +713,7 @@ class ProblematicImportSearcherFastPathTests(unittest.TestCase):
         archive = make_tar_zst({"mingw64/bin/app.exe": hit_pe})
         mock_urlopen.return_value = FakeHTTPResponse([archive])
 
-        searcher = grokkermod.ProblematicImportSearcher({b"libfoo.dll": {b"gone_sym"}})
+        searcher = scanner.ProblematicImportSearcher({b"libfoo.dll": {b"gone_sym"}})
         pkg = FakePkg(name="fallback-pkg")
 
         with (
@@ -730,7 +730,7 @@ class ProblematicImportSearcherFastPathTests(unittest.TestCase):
 
     @mock.patch("grokker.repo.urlopen")
     def test_skips_download_when_pkg_files_has_no_pe_binaries(self, mock_urlopen) -> None:
-        searcher = grokkermod.ProblematicImportSearcher({b"libfoo.dll": set()})
+        searcher = scanner.ProblematicImportSearcher({b"libfoo.dll": set()})
         pkg = FakePkg(
             name="docs-only",
             files=["mingw64/share/", "mingw64/share/doc/readme.txt"],
@@ -763,14 +763,14 @@ class ProblematicImportSearcherFastPathTests(unittest.TestCase):
 
         # Repo package: stops right after app.exe and symlink link.dll, before unlisted_bad.dll.
         mock_urlopen.return_value = FakeHTTPResponse([archive])
-        repo_searcher = grokkermod.ProblematicImportSearcher({b"libfoo.dll": {b"gone_sym"}})
+        repo_searcher = scanner.ProblematicImportSearcher({b"libfoo.dll": {b"gone_sym"}})
         self.assertIsNone(repo_searcher(pkg))
 
         # Local artifact: pkg.files is stale, so early exit is disabled and unlisted_bad.dll is caught.
         with tempfile.TemporaryDirectory() as tmpdir:
             artifact_path = Path(tmpdir) / "early-exit-pkg.pkg.tar.zst"
             artifact_path.write_bytes(archive)
-            artifact_searcher = grokkermod.ProblematicImportSearcher(
+            artifact_searcher = scanner.ProblematicImportSearcher(
                 {b"libfoo.dll": {b"gone_sym"}},
                 artifacts={pkg.name: str(artifact_path)},
             )
@@ -795,7 +795,7 @@ class ProblematicImportSearcherFastPathTests(unittest.TestCase):
             FakeHTTPResponse([good_archive]),
         ]
 
-        searcher = grokkermod.ProblematicImportSearcher({b"libfoo.dll": {b"gone_sym"}})
+        searcher = scanner.ProblematicImportSearcher({b"libfoo.dll": {b"gone_sym"}})
         pkg = FakePkg(
             name="retry-pkg",
             files=["mingw64/bin/first.dll", "mingw64/bin/second.dll"],

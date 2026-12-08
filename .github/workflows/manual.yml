@@ -31,11 +31,16 @@ jobs:
           submodules: true
           persist-credentials: false
 
+      # https://github.com/python/cpython/issues/121109
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.15t'
+
       - name: Install stuff
         run: |
           python -m venv --system-site-packages venv
           . venv/bin/activate
-          pip install -r requirements.txt
+          pip install --retries 5 --timeout 30 .
           deactivate
 
       - name: Grok packages
@@ -50,4 +55,6 @@ jobs:
           for d in ${GITHUB_EVENT_INPUTS_DLL}; do
             dlls+=" -d $d"
           done
-          python -u package-grokker.py -e '${GITHUB_EVENT_INPUTS_REPO}' -p '${GITHUB_EVENT_INPUTS_PACKAGE}' $dlls ${GITHUB_EVENT_INPUTS_SYMBOLS}
+          # Word splitting of $dlls and the symbols input is intentional.
+          # shellcheck disable=SC2086
+          python -u -P -m grokker -e "${GITHUB_EVENT_INPUTS_REPO,,}" search -p "${GITHUB_EVENT_INPUTS_PACKAGE}" $dlls ${GITHUB_EVENT_INPUTS_SYMBOLS}

@@ -87,8 +87,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--fail-on-rebuild",
         action=argparse.BooleanOptionalAction,
-        default=True,
-        help="emit an error and exit non-zero when reverse dependencies need rebuilding",
+        default=None,
+        help="emit an error and exit non-zero when reverse dependencies need rebuilding (default: on, off for search)",
     )
     subparser = parser.add_subparsers(title="subcommands", dest="cmd", required=True)
 
@@ -102,7 +102,23 @@ def main(argv: list[str] | None = None) -> int:
     )
     sub.add_argument("dir", type=Path, help="path to artifact directory")
 
+    sub = subparser.add_parser(
+        "search",
+        help="Find reverse dependencies importing given DLL(s), optionally only specific symbols",
+    )
+    sub.add_argument("-p", "--package", required=True, help="package from which to find dependents")
+    sub.add_argument(
+        "-d",
+        "--dll",
+        required=True,
+        action="append",
+        help="dll(s) from which problematic symbols are imported",
+    )
+    sub.add_argument("symbol", nargs="*", help="problematic symbol(s); if omitted, any import of the DLL(s) matches")
+
     options = parser.parse_args(argv)
+    if options.fail_on_rebuild is None:
+        options.fail_on_rebuild = options.cmd != "search"
 
     try:
         repo, local_mirror = open_repo(options.repo, options.local_mirror)
@@ -168,6 +184,11 @@ def main(argv: list[str] | None = None) -> int:
             if diff:
                 packages.append(pkgname)
                 merge_problem_dll_symbols(problem_dll_symbols, diff)
+    elif options.cmd == "search":
+        packages = [options.package]
+        symbols = {sym.encode("ascii") for sym in options.symbol}
+        # An empty symbol set means the whole DLL counts as removed.
+        problem_dll_symbols = {dll.encode("ascii").lower(): set(symbols) for dll in options.dll}
 
     if options.verbose:
         with gha_group("Removed DLLs/Symbols"):

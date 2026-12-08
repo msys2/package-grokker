@@ -32,11 +32,16 @@ jobs:
           submodules: true
           persist-credentials: false
 
+      # https://github.com/python/cpython/issues/121109
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.15t'
+
       - name: Install stuff
         run: |
           python -m venv --system-site-packages venv
           . venv/bin/activate
-          pip install -r requirements.txt
+          pip install --retries 5 --timeout 30 .
           deactivate
 
       - name: Grok packages
@@ -47,4 +52,4 @@ jobs:
           GITHUB_EVENT_INPUTS_NEW_URL: ${{ github.event.inputs.new_url }}
         run: |
           . venv/bin/activate
-          python -u package-update-check.py -v -e '${GITHUB_EVENT_INPUTS_REPO}' compare_urls -p '${GITHUB_EVENT_INPUTS_PACKAGE}' '${GITHUB_EVENT_INPUTS_OLD_URL}' '${GITHUB_EVENT_INPUTS_NEW_URL}'
+          python -u -P -m grokker -v -e "${GITHUB_EVENT_INPUTS_REPO,,}" compare_urls -p "${GITHUB_EVENT_INPUTS_PACKAGE}" "${GITHUB_EVENT_INPUTS_OLD_URL}" "${GITHUB_EVENT_INPUTS_NEW_URL}"

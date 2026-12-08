@@ -49,4 +49,4 @@ runs:
             exit 1
             ;;
         esac
-        python -u '${{ github.action_path }}/../package-update-check.py' "${args[@]}" -v -e "${repo,,}" artifact_dir "${packagepath}"
+        python -u -P -m grokker "${args[@]}" -v -e "${repo,,}" artifact_dir "${packagepath}"
