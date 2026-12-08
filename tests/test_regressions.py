@@ -51,14 +51,14 @@ def make_fake_pe(
 class FakePE:
     """Minimal pefile.PE stand-in compatible with both original and refactored code."""
 
-    def __init__(self, data: bytes, fast_load: bool = False, **_kwargs) -> None:
+    def __init__(self, data: bytes, fast_load: bool = False, **_kwargs: object) -> None:
         if not data.startswith(FAKE_PE_MAGIC):
             raise pefile.PEFormatError("Not a valid PE file")
         self._spec = json.loads(data[len(FAKE_PE_MAGIC) :].decode("ascii"))
         if not fast_load:
             self.parse_data_directories()
 
-    def parse_data_directories(self, directories=None) -> None:
+    def parse_data_directories(self, directories: list[int] | None = None) -> None:
         want_import = directories is None or pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"] in directories
         want_export = directories is None or pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_EXPORT"] in directories
 
@@ -79,7 +79,7 @@ class FakePE:
     def show_warnings(self) -> None:
         return None
 
-    def get_warnings(self):
+    def get_warnings(self) -> list[str]:
         return []
 
     def close(self) -> None:
@@ -124,7 +124,7 @@ class FakePkg:
     requiredby: list[str] = field(default_factory=list)
     db: FakeDB = field(default_factory=FakeDB)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if not self.base:
             self.base = self.name
         if not self.filename:
@@ -146,7 +146,7 @@ class FakeRepo:
 
 
 class QuietHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
-    def log_message(self, format, *args) -> None:
+    def log_message(self, format: str, *args: object) -> None:
         return None
 
 
@@ -409,7 +409,7 @@ class DependencyTreeRegressionTests(unittest.TestCase):
         seen_lock = threading.Lock()
         call_counts: Counter[str] = Counter()
 
-        def handler(pkg: FakePkg):
+        def handler(pkg: FakePkg) -> FakePkg | None:
             with seen_lock:
                 call_counts[pkg.name] += 1
             if pkg.name in ("transitive-b", "make-only"):

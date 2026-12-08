@@ -8,17 +8,31 @@ import struct
 import tarfile
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 from compression import zstd
 from dataclasses import dataclass, field
 from email.message import Message
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Self
 from unittest import mock
 
 import pefile
 from grokker import abi_diff, cli, models, pe_inspect, scanner
 from grokker import repo as repo_mod
+
+
+def patch_sleep(testcase: unittest.TestCase) -> mock.Mock:
+    """Silence retry backoff in grokker modules without patching the shared `time` module."""
+    sleep = mock.Mock()
+    local_time = SimpleNamespace(sleep=sleep, monotonic=time.monotonic)
+    for module in (repo_mod, abi_diff, scanner):
+        patcher = mock.patch.object(module, "time", local_time)
+        patcher.start()
+        testcase.addCleanup(patcher.stop)
+    return sleep
 
 
 class FakeHTTPResponse:
@@ -33,10 +47,10 @@ class FakeHTTPResponse:
             return self._chunks.pop(0)
         return b""
 
-    def __enter__(self):
+    def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, *_args):
+    def __exit__(self, *_args: object) -> bool:
         return False
 
 
@@ -55,7 +69,7 @@ class FakePkg:
     requiredby: list[str] = field(default_factory=list)
     db: FakeDB = field(default_factory=FakeDB)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if not self.base:
             self.base = self.name
         if not self.filename:
@@ -87,9 +101,9 @@ def make_tar_zst(files: dict[str, bytes]) -> bytes:
 
 
 class DownloadToTempfileTests(unittest.TestCase):
-    @mock.patch("grokker.repo.time.sleep")
     @mock.patch("grokker.repo.urlopen")
-    def test_succeeds_with_matching_content_length(self, mock_urlopen, mock_sleep) -> None:
+    def test_succeeds_with_matching_content_length(self, mock_urlopen: mock.MagicMock) -> None:
+        mock_sleep = patch_sleep(self)
         payload = b"hello world"
         mock_urlopen.return_value = FakeHTTPResponse(
             [b"hello ", b"world"],
@@ -100,9 +114,9 @@ class DownloadToTempfileTests(unittest.TestCase):
             self.assertEqual(tmp.read(), payload)
         mock_sleep.assert_not_called()
 
-    @mock.patch("grokker.repo.time.sleep")
     @mock.patch("grokker.repo.urlopen")
-    def test_retries_truncated_download_then_succeeds(self, mock_urlopen, mock_sleep) -> None:
+    def test_retries_truncated_download_then_succeeds(self, mock_urlopen: mock.MagicMock) -> None:
+        mock_sleep = patch_sleep(self)
         payload = b"0123456789"
         mock_urlopen.side_effect = [
             FakeHTTPResponse([b"0123"], headers={"Content-Length": "10"}),
@@ -114,9 +128,9 @@ class DownloadToTempfileTests(unittest.TestCase):
         self.assertEqual(mock_urlopen.call_count, 2)
         self.assertEqual(mock_sleep.call_count, 1)
 
-    @mock.patch("grokker.repo.time.sleep")
     @mock.patch("grokker.repo.urlopen")
-    def test_retries_empty_response_body_then_succeeds(self, mock_urlopen, mock_sleep) -> None:
+    def test_retries_empty_response_body_then_succeeds(self, mock_urlopen: mock.MagicMock) -> None:
+        mock_sleep = patch_sleep(self)
         mock_urlopen.side_effect = [
             FakeHTTPResponse([]),
             FakeHTTPResponse([b"ok"]),
@@ -127,9 +141,9 @@ class DownloadToTempfileTests(unittest.TestCase):
         self.assertEqual(mock_urlopen.call_count, 2)
         self.assertEqual(mock_sleep.call_count, 1)
 
-    @mock.patch("grokker.repo.time.sleep")
     @mock.patch("grokker.repo.urlopen")
-    def test_retries_connection_reset_then_succeeds(self, mock_urlopen, mock_sleep) -> None:
+    def test_retries_connection_reset_then_succeeds(self, mock_urlopen: mock.MagicMock) -> None:
+        mock_sleep = patch_sleep(self)
         mock_urlopen.side_effect = [
             urllib.error.URLError(ConnectionResetError(104, "Connection reset by peer")),
             FakeHTTPResponse([b"ok"]),
@@ -140,9 +154,9 @@ class DownloadToTempfileTests(unittest.TestCase):
         self.assertEqual(mock_urlopen.call_count, 2)
         self.assertEqual(mock_sleep.call_count, 1)
 
-    @mock.patch("grokker.repo.time.sleep")
     @mock.patch("grokker.repo.urlopen")
-    def test_exhausts_retries_on_persistent_truncation(self, mock_urlopen, mock_sleep) -> None:
+    def test_exhausts_retries_on_persistent_truncation(self, mock_urlopen: mock.MagicMock) -> None:
+        mock_sleep = patch_sleep(self)
         mock_urlopen.side_effect = [FakeHTTPResponse([b"abc"], headers={"Content-Length": "100"}) for _ in range(3)]
 
         with (
@@ -155,9 +169,9 @@ class DownloadToTempfileTests(unittest.TestCase):
         self.assertIn("after 3 attempts", str(ctx.exception))
         self.assertEqual(mock_sleep.call_count, 2)
 
-    @mock.patch("grokker.repo.time.sleep")
     @mock.patch("grokker.repo.urlopen")
-    def test_does_not_retry_http_404(self, mock_urlopen, mock_sleep) -> None:
+    def test_does_not_retry_http_404(self, mock_urlopen: mock.MagicMock) -> None:
+        mock_sleep = patch_sleep(self)
         mock_urlopen.side_effect = urllib.error.HTTPError(
             "https://example.test/missing", 404, "Not Found", Message(), None
         )
@@ -172,9 +186,9 @@ class DownloadToTempfileTests(unittest.TestCase):
         self.assertEqual(mock_urlopen.call_count, 1)
         mock_sleep.assert_not_called()
 
-    @mock.patch("grokker.repo.time.sleep")
     @mock.patch("grokker.repo.urlopen")
-    def test_retries_http_503_then_succeeds(self, mock_urlopen, mock_sleep) -> None:
+    def test_retries_http_503_then_succeeds(self, mock_urlopen: mock.MagicMock) -> None:
+        patch_sleep(self)
         mock_urlopen.side_effect = [
             urllib.error.HTTPError("https://example.test/pkg", 503, "Service Unavailable", Message(), None),
             FakeHTTPResponse([b"ok"]),
@@ -197,9 +211,9 @@ class ArchiveAndExportsTests(unittest.TestCase):
             with self.assertRaises(repo_mod.PackageGrokError):
                 abi_diff.diff_package_exports(missing_uri, missing_uri)
 
-    @mock.patch("grokker.repo.time.sleep")
     @mock.patch("grokker.repo.urlopen")
-    def test_retries_corrupt_remote_archive_then_succeeds(self, mock_urlopen, mock_sleep) -> None:
+    def test_retries_corrupt_remote_archive_then_succeeds(self, mock_urlopen: mock.MagicMock) -> None:
+        mock_sleep = patch_sleep(self)
         good_archive = make_tar_zst({"mingw64/bin/not_a_pe.exe": b"not a valid PE"})
         truncated_archive = good_archive[: len(good_archive) // 2]
 
@@ -216,9 +230,9 @@ class ArchiveAndExportsTests(unittest.TestCase):
         self.assertEqual(mock_urlopen.call_count, 2)
         self.assertEqual(mock_sleep.call_count, 1)
 
-    @mock.patch("grokker.repo.time.sleep")
     @mock.patch("grokker.repo.urlopen")
-    def test_fails_cleanly_after_repeated_corrupt_remote_archive(self, mock_urlopen, mock_sleep) -> None:
+    def test_fails_cleanly_after_repeated_corrupt_remote_archive(self, mock_urlopen: mock.MagicMock) -> None:
+        mock_sleep = patch_sleep(self)
         mock_urlopen.side_effect = [
             FakeHTTPResponse([b"not valid zstd data"]) for _ in range(repo_mod.DEFAULT_TAR_RETRIES)
         ]
@@ -263,7 +277,7 @@ class DependencyTreeTests(unittest.TestCase):
             ]
         )
 
-        def handler(pkg: FakePkg):
+        def handler(pkg: FakePkg) -> FakePkg | None:
             if pkg.name == "bad-dep":
                 raise repo_mod.PackageGrokError("download truncated (after 4 attempts)")
             if pkg.name in ("good-dep", "make-dep"):
@@ -309,7 +323,7 @@ class DependencyTreeTests(unittest.TestCase):
 
 class RepoAndHelpersTests(unittest.TestCase):
     @mock.patch("grokker.repo.pacdb.Database")
-    def test_open_repo_resolves_local_mirror_paths(self, mock_db) -> None:
+    def test_open_repo_resolves_local_mirror_paths(self, mock_db: mock.MagicMock) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             base = Path(tmpdir).resolve()
 
@@ -684,7 +698,7 @@ class FastImportPreFilterTests(unittest.TestCase):
 
 class ProblematicImportSearcherFastPathTests(unittest.TestCase):
     @mock.patch("grokker.repo.urlopen")
-    def test_fast_path_never_calls_parse_data_directories(self, mock_urlopen) -> None:
+    def test_fast_path_never_calls_parse_data_directories(self, mock_urlopen: mock.MagicMock) -> None:
         hit_pe = make_pe([(b"libfoo.dll", [b"gone_sym"])], pe64=True)
         miss_pe = make_pe([(b"libfoo.dll", [b"kept_sym"])], pe64=True)
 
@@ -708,7 +722,9 @@ class ProblematicImportSearcherFastPathTests(unittest.TestCase):
             self.assertIsNone(searcher(miss_pkg))
 
     @mock.patch("grokker.repo.urlopen")
-    def test_falls_back_to_parse_data_directories_when_fast_path_returns_none(self, mock_urlopen) -> None:
+    def test_falls_back_to_parse_data_directories_when_fast_path_returns_none(
+        self, mock_urlopen: mock.MagicMock
+    ) -> None:
         hit_pe = make_pe([(b"libfoo.dll", [b"gone_sym"])], pe64=True)
         archive = make_tar_zst({"mingw64/bin/app.exe": hit_pe})
         mock_urlopen.return_value = FakeHTTPResponse([archive])
@@ -729,7 +745,7 @@ class ProblematicImportSearcherFastPathTests(unittest.TestCase):
             self.assertEqual(mock_parse.call_count, 1)
 
     @mock.patch("grokker.repo.urlopen")
-    def test_skips_download_when_pkg_files_has_no_pe_binaries(self, mock_urlopen) -> None:
+    def test_skips_download_when_pkg_files_has_no_pe_binaries(self, mock_urlopen: mock.MagicMock) -> None:
         searcher = scanner.ProblematicImportSearcher({b"libfoo.dll": set()})
         pkg = FakePkg(
             name="docs-only",
@@ -740,7 +756,7 @@ class ProblematicImportSearcherFastPathTests(unittest.TestCase):
         mock_urlopen.assert_not_called()
 
     @mock.patch("grokker.repo.urlopen")
-    def test_early_exit_handles_symlinks_and_is_disabled_for_artifacts(self, mock_urlopen) -> None:
+    def test_early_exit_handles_symlinks_and_is_disabled_for_artifacts(self, mock_urlopen: mock.MagicMock) -> None:
         clean_pe = make_pe([(b"KERNEL32.dll", [b"ExitProcess"])], pe64=True)
         bad_pe = make_pe([(b"libfoo.dll", [b"gone_sym"])], pe64=True)
 
@@ -776,9 +792,9 @@ class ProblematicImportSearcherFastPathTests(unittest.TestCase):
             )
             self.assertIs(artifact_searcher(pkg), pkg)
 
-    @mock.patch("grokker.repo.time.sleep")
     @mock.patch("grokker.repo.urlopen")
-    def test_retry_keeps_expected_pe_files_intact(self, mock_urlopen, mock_sleep) -> None:
+    def test_retry_keeps_expected_pe_files_intact(self, mock_urlopen: mock.MagicMock) -> None:
+        mock_sleep = patch_sleep(self)
         clean_pe = make_pe([(b"KERNEL32.dll", [b"ExitProcess"])], pe64=True)
         bad_pe = make_pe([(b"libfoo.dll", [b"gone_sym"])], pe64=True)
 
