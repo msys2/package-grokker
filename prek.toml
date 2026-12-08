@@ -65,5 +65,5 @@ hooks = [
 repo = "https://github.com/astral-sh/ty-pre-commit"
 rev = "3d5db9d8520eed06d2717bd6f5d9bc1383faddb2"  # frozen: v0.0.114
 hooks = [
-  # { id = "ty" },
+  { id = "ty" },
 ]
