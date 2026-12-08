@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import io
+import json
 import subprocess
 import sys
 import tempfile
@@ -140,6 +141,130 @@ class ActionInvocationTests(CliHarness):
         self.assertEqual(code, 1)
         self.assertIn("Failed to grok 1 package(s):", stderr)
         self.assertIn("mingw-w64-ucrt-x86_64-libfoo: export diff failed:", stderr)
+
+
+class ExplainAndJsonReportTests(CliHarness):
+    """--explain and --json-report are additive: stdout and the default stderr must not change."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.write_new_libfoo({"ucrt64/bin/libfoo-1.dll": make_fake_pe(exports=["foo_keep"])})
+        self.report_path = self.tmpdir / "report.json"
+
+    def test_explain_leaves_stdout_and_the_error_annotations_unchanged(self) -> None:
+        plain_code, plain_out, plain_err = self.run_update_check(self.action_argv())
+        code, out, err = self.run_update_check(self.action_argv("--explain"))
+
+        self.assertEqual((code, out), (plain_code, plain_out))
+        for line in plain_err.splitlines():
+            self.assertIn(line, err.splitlines())
+
+    def test_explain_names_the_binary_for_each_flagged_package_on_stderr_only(self) -> None:
+        _code, out, err = self.run_update_check(self.action_argv("--explain"))
+
+        self.assertIn("Why packages were flagged:", err)
+        self.assertIn("mingw-w64-ucrt-x86_64-consumer-hit: ucrt64/bin/hit.exe", err)
+        self.assertNotIn("Why packages were flagged", out)
+        self.assertNotIn("hit.exe", out)
+
+    def test_nothing_is_explained_without_the_flag(self) -> None:
+        _code, _out, err = self.run_update_check(self.action_argv())
+
+        self.assertNotIn("Why packages were flagged", err)
+
+    def test_no_explanation_when_nothing_was_flagged(self) -> None:
+        self.write_new_libfoo({"ucrt64/bin/libfoo-1.dll": make_fake_pe(exports=["foo_keep", "foo_removed"])})
+
+        code, _out, err = self.run_update_check(self.action_argv("--explain"))
+
+        self.assertEqual(code, 0)
+        self.assertNotIn("Why packages were flagged", err)
+
+    def test_json_report_leaves_stdout_stderr_and_exit_code_unchanged(self) -> None:
+        plain = self.run_update_check(self.action_argv())
+        with_report = self.run_update_check(self.action_argv("--json-report", str(self.report_path)))
+
+        self.assertEqual(with_report, plain)
+        self.assertTrue(self.report_path.exists())
+
+    def test_json_report_contents(self) -> None:
+        self.run_update_check(self.action_argv("--json-report", str(self.report_path)))
+        report = json.loads(self.report_path.read_text(encoding="utf-8"))
+
+        self.assertEqual(report["schema_version"], 1)
+        self.assertEqual(report["repo"], "ucrt64")
+        self.assertEqual(report["command"], "artifact_dir")
+        self.assertEqual(report["exit_code"], 2)
+        self.assertEqual(report["start_packages"], ["mingw-w64-ucrt-x86_64-libfoo"])
+        self.assertEqual(report["affected_pkgbases"], ["mingw-w64-consumer-hit"])
+        self.assertEqual(report["failures"], [])
+        self.assertEqual(report["removed"], {"libfoo-1.dll": {"entire_dll": False, "symbols": ["foo_removed"]}})
+        self.assertEqual(
+            report["findings"],
+            [
+                {
+                    "package": "mingw-w64-ucrt-x86_64-consumer-hit",
+                    "pkgbase": "mingw-w64-consumer-hit",
+                    "binary": "ucrt64/bin/hit.exe",
+                    "imports": [{"dll": "libfoo-1.dll", "entire_dll": False, "symbols": ["foo_removed"]}],
+                }
+            ],
+        )
+
+    def test_json_report_is_written_even_when_nothing_is_affected(self) -> None:
+        self.write_new_libfoo({"ucrt64/bin/libfoo-1.dll": make_fake_pe(exports=["foo_keep", "foo_removed"])})
+
+        code, _out, _err = self.run_update_check(self.action_argv("--json-report", str(self.report_path)))
+        report = json.loads(self.report_path.read_text(encoding="utf-8"))
+
+        self.assertEqual(code, 0)
+        self.assertEqual((report["removed"], report["affected_pkgbases"], report["findings"]), ({}, [], []))
+
+    def test_json_report_records_failures_and_their_exit_code(self) -> None:
+        (self.artifact_dir / "mingw-w64-ucrt-x86_64-libfoo-2.0-1-any.pkg.tar.zst").write_bytes(b"not zstd")
+
+        code, _out, _err = self.run_update_check(self.action_argv("--json-report", str(self.report_path)))
+        report = json.loads(self.report_path.read_text(encoding="utf-8"))
+
+        self.assertEqual((code, report["exit_code"]), (1, 1))
+        self.assertEqual([f["package"] for f in report["failures"]], ["mingw-w64-ucrt-x86_64-libfoo"])
+
+    def test_json_report_is_identical_across_runs(self) -> None:
+        self.run_update_check(self.action_argv("--json-report", str(self.report_path)))
+        first = self.report_path.read_text(encoding="utf-8")
+        self.run_update_check(self.action_argv("--json-report", str(self.report_path)))
+
+        self.assertEqual(self.report_path.read_text(encoding="utf-8"), first)
+
+    def test_unwritable_report_path_is_a_failure_not_a_crash(self) -> None:
+        code, _out, err = self.run_update_check(self.action_argv("--json-report", str(self.tmpdir / "no" / "r.json")))
+
+        self.assertEqual(code, 1)
+        self.assertIn("Failed to write JSON report", err)
+
+    def test_search_subcommand_supports_both_flags(self) -> None:
+        self.write_new_libfoo({"ucrt64/bin/libfoo-1.dll": make_fake_pe(exports=["foo_keep"])})
+        code, out, err = self.run_update_check(
+            [
+                "--explain",
+                "--json-report",
+                str(self.report_path),
+                "-e",
+                "ucrt64",
+                "-l",
+                str(self.mirror),
+                "search",
+                "-p",
+                "mingw-w64-ucrt-x86_64-libfoo",
+                "-d",
+                "libfoo-1.dll:foo_removed",
+            ]
+        )
+        report = json.loads(self.report_path.read_text(encoding="utf-8"))
+
+        self.assertEqual((code, out.strip()), (0, "mingw-w64-consumer-hit"))
+        self.assertIn("removed symbol(s) from libfoo-1.dll: foo_removed", err)
+        self.assertEqual(report["command"], "search")
 
 
 class ModuleEntrypointTests(unittest.TestCase):

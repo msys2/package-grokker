@@ -48,6 +48,33 @@ class RemovedExports:
         return cls(merged)
 
 
+@dataclass(frozen=True, slots=True)
+class ImportMatch:
+    """A removed DLL a binary imports; `symbols` are the removed symbols it uses (empty: the whole DLL is gone)."""
+
+    dll: str
+    symbols: tuple[str, ...] = ()
+
+
+class Identified(Protocol):
+    """What the dependency walk needs from a scan result to name its pkgbase."""
+
+    @property
+    def name(self) -> str: ...
+    @property
+    def base(self) -> str | None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class Finding:
+    """A package whose binary `member` imports something that was removed. `matches` is empty unless explained."""
+
+    name: str
+    base: str | None
+    member: str
+    matches: tuple[ImportMatch, ...] = ()
+
+
 class SyncDatabase(Protocol):
     @property
     def url(self) -> str | None: ...

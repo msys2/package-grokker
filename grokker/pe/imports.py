@@ -9,7 +9,7 @@ from contextlib import closing, contextmanager
 
 import pefile
 
-from grokker.models import RemovedExports
+from grokker.models import ImportMatch, RemovedExports
 from grokker.pe.common import MAX_SYMBOLS, emit_pe_warnings
 
 _pefile_lock = threading.Lock()
@@ -221,3 +221,31 @@ def imports_removed_export(member_name: str, data: bytes, removed: RemovedExport
     except pefile.PEFormatError:
         pass
     return False
+
+
+def find_removed_imports(data: bytes, removed: RemovedExports) -> tuple[ImportMatch, ...]:
+    """Which removed DLLs/symbols this PE imports. Slow (full pefile parse): only for explaining a hit."""
+    matches: list[ImportMatch] = []
+
+    try:
+        with closing(pefile.PE(data=data, fast_load=True, max_symbol_exports=MAX_SYMBOLS)) as pe:
+            pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"]])
+
+            for imp_entry in getattr(pe, "DIRECTORY_ENTRY_IMPORT", ()):
+                dll = imp_entry.dll.lower()
+                removed_symbols = removed.by_dll.get(dll)
+                if removed_symbols is None:
+                    continue
+
+                dll_name = dll.decode("ascii", errors="replace")
+                if not removed_symbols:
+                    matches.append(ImportMatch(dll_name))
+                    continue
+
+                used = sorted({imp.name for imp in imp_entry.imports if imp.name in removed_symbols})
+                if used:
+                    matches.append(ImportMatch(dll_name, tuple(s.decode("ascii", errors="replace") for s in used)))
+    except pefile.PEFormatError:
+        pass
+
+    return tuple(matches)

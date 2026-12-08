@@ -11,9 +11,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+from fakes import FakePkg
 from grokker import scanner
 from grokker.io import download, retry
-from grokker.models import RemovedExports
+from grokker.models import Finding, RemovedExports
 
 
 class QuietHTTPRequestHandler(http.server.SimpleHTTPRequestHandler):
@@ -42,3 +43,11 @@ def patch_sleep(testcase: unittest.TestCase) -> mock.Mock:
 
 def make_scanner(removed: dict[bytes, set[bytes]], *args: object, **kwargs: object) -> scanner.ImportScanner:
     return scanner.ImportScanner(RemovedExports(removed), *args, **kwargs)  # ty: ignore[invalid-argument-type]
+
+
+def assert_flags(testcase: unittest.TestCase, result: Finding | None, pkg: FakePkg) -> Finding:
+    """Assert a scan flagged `pkg` and return the Finding for further checks."""
+    testcase.assertIsInstance(result, Finding)
+    assert result is not None
+    testcase.assertEqual((result.name, result.base), (pkg.name, pkg.base))
+    return result

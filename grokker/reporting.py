@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import os
 import sys
-from collections.abc import Generator
+from collections.abc import Generator, Iterable
 from contextlib import contextmanager
 
-from grokker.models import PackageFailure, RemovedExports
+from grokker.models import Finding, ImportMatch, PackageFailure, RemovedExports
 
 REBUILD_ERROR_PREVIEW_LIMIT = 20
 
@@ -47,6 +47,30 @@ def report_rebuilds_needed(affected_pkgbases: list[str], repo_name: str) -> None
         shown += f", ... (+{len(affected_pkgbases) - REBUILD_ERROR_PREVIEW_LIMIT} more)"
 
     emit_error(f"{len(affected_pkgbases)} package(s) need rebuilding in '{repo_name}': {shown}")
+
+
+def _describe_match(match: ImportMatch) -> str:
+    if not match.symbols:
+        return f"removed DLL {match.dll}"
+    return f"removed symbol(s) from {match.dll}: {', '.join(match.symbols)}"
+
+
+def format_findings(findings: Iterable[Finding]) -> list[str]:
+    """One line per removed import, so each line stays greppable on its own."""
+    lines: list[str] = []
+    for finding in sorted(findings, key=lambda f: (f.base or f.name, f.name, f.member)):
+        if not finding.matches:
+            lines.append(f"  {finding.name}: {finding.member}")
+        lines.extend(f"  {finding.name}: {finding.member} imports {_describe_match(m)}" for m in finding.matches)
+    return lines
+
+
+def print_findings(findings: Iterable[Finding]) -> None:
+    """To stderr on purpose: stdout is one pkgbase per line and must stay that way."""
+    lines = format_findings(findings)
+    if lines:
+        print("\nWhy packages were flagged:", file=sys.stderr)
+        print("\n".join(lines), file=sys.stderr)
 
 
 @contextmanager

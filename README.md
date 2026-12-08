@@ -90,6 +90,33 @@ Installing the package also provides a `package-grokker` command that is equival
 * `-l`, `--local-mirror` - root directory of a local MSYS2 mirror (`<mirror>/msys/x86_64` for `msys`, `<mirror>/mingw/<repo>` otherwise)
 * `-v`, `--verbose` - repeatable; `-v` prints removed DLLs and symbols, `-vv` also prints `pefile` parse warnings to `stderr`
 * `--fail-on-rebuild`, `--no-fail-on-rebuild` - emit an error and exit with status 2 when reverse dependencies need rebuilding (enabled by default, except for `search`)
+* `--explain` - after the scan, print to `stderr` which binary of each flagged package imports which removed DLL or symbols. `stdout` and the exit code are unchanged
+* `--json-report PATH` - also write the removed exports, flagged packages (with the importing binary and what it imports) and failures to `PATH` as JSON. `stdout`, `stderr` and the exit code are unchanged
+
+#### JSON report
+
+```json
+{
+  "schema_version": 1,
+  "repo": "ucrt64",
+  "command": "artifact_dir",
+  "removed": {"libfoo-1.dll": {"entire_dll": false, "symbols": ["foo_removed"]}},
+  "start_packages": ["mingw-w64-ucrt-x86_64-libfoo"],
+  "affected_pkgbases": ["mingw-w64-consumer"],
+  "findings": [
+    {
+      "package": "mingw-w64-ucrt-x86_64-consumer",
+      "pkgbase": "mingw-w64-consumer",
+      "binary": "ucrt64/bin/consumer.exe",
+      "imports": [{"dll": "libfoo-1.dll", "entire_dll": false, "symbols": ["foo_removed"]}]
+    }
+  ],
+  "failures": [],
+  "exit_code": 2
+}
+```
+
+Keys are sorted and lists are ordered, so two runs over the same input write the same file. A split package that is flagged through several binaries appears once per package in `findings`.
 
 #### Check a directory of built artifacts
 
@@ -118,12 +145,14 @@ python -m grokker -e ucrt64 -v compare_urls \
 Searches reverse dependencies of a package for binaries importing specific DLLs and, optionally, specific symbols, without comparing package versions. Exits `0` after listing matches unless `--fail-on-rebuild` is given before the subcommand.
 
 ```shell
-python -m grokker [options] search -p <package> -d <dll> [symbol ...]
+python -m grokker [options] search -p <package> -d <dll>[:<symbol>,...] [symbol ...]
 ```
 
 * `-p`, `--package` - package from which to find reverse dependents (required)
-* `-d`, `--dll` - DLL name to check; repeatable, case-insensitive (required)
-* `symbol` - zero or more symbol names to match; if omitted, matches any binary that imports the specified DLL(s)
+* `-d`, `--dll` - DLL name to check; repeatable, case-insensitive (required). Add `:sym1,sym2` to match only those symbols of that DLL; without it, any import of the DLL matches
+* `symbol` - zero or more symbol names, applied to every `-d` DLL that has no list of its own
+
+Each DLL keeps its own symbols, so `-d libfoo-1.dll:foo_init -d libbar.dll` means "`foo_init` from `libfoo-1.dll`, or anything from `libbar.dll`".
 
 Find every package in `clang64` that imports `libfoo-1.dll` (e.g. before a soname bump):
 
@@ -136,8 +165,13 @@ Find packages importing specific removed symbols from a DLL using a local mirror
 ```shell
 python -m grokker -e ucrt64 -l /srv/msys2-mirror search \
   -p mingw-w64-ucrt-x86_64-foo \
-  -d libfoo-1.dll \
-  foo_old_init foo_deprecated_call
+  -d libfoo-1.dll:foo_old_init,foo_deprecated_call
+```
+
+The older form still works: bare symbols after the options apply to every `-d` DLL without its own list:
+
+```shell
+python -m grokker -e ucrt64 search -p mingw-w64-ucrt-x86_64-foo -d libfoo-1.dll foo_old_init
 ```
 
 ## Development

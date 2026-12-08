@@ -7,7 +7,7 @@ from unittest import mock
 import pefile
 
 from builders import make_pe
-from grokker.models import RemovedExports
+from grokker.models import ImportMatch, RemovedExports
 from grokker.pe import imports
 from grokker.pe.imports import FastCheck
 
@@ -166,6 +166,52 @@ class FastPathLockTests(unittest.TestCase):
         ) as lock:
             self.assertTrue(imports.imports_removed_export("app.exe", pe_bytes, removed))
         lock.assert_called_once()
+
+
+class FindRemovedImportsTests(unittest.TestCase):
+    def test_lists_only_the_removed_symbols_the_binary_uses(self) -> None:
+        pe_bytes = make_pe(
+            [(b"KERNEL32.dll", [b"ExitProcess"]), (b"libfoo.dll", [b"foo_keep", b"foo_gone_b", b"foo_gone_a"])]
+        )
+        removed = RemovedExports({b"libfoo.dll": {b"foo_gone_a", b"foo_gone_b", b"foo_unused"}})
+
+        self.assertEqual(
+            imports.find_removed_imports(pe_bytes, removed),
+            (ImportMatch("libfoo.dll", ("foo_gone_a", "foo_gone_b")),),
+        )
+
+    def test_whole_removed_dll_has_no_symbol_list(self) -> None:
+        pe_bytes = make_pe([(b"LibFoo.DLL", [b"foo_init"])])
+
+        self.assertEqual(
+            imports.find_removed_imports(pe_bytes, RemovedExports({b"libfoo.dll": ()})),
+            (ImportMatch("libfoo.dll"),),
+        )
+
+    def test_reports_every_removed_dll_it_imports(self) -> None:
+        pe_bytes = make_pe([(b"liba.dll", [b"a1"]), (b"libb.dll", [b"b1"])])
+        removed = RemovedExports({b"liba.dll": (), b"libb.dll": {b"b1"}})
+
+        self.assertEqual(
+            imports.find_removed_imports(pe_bytes, removed),
+            (ImportMatch("liba.dll"), ImportMatch("libb.dll", ("b1",))),
+        )
+
+    def test_no_match_and_invalid_pe_give_empty_result(self) -> None:
+        removed = RemovedExports({b"libfoo.dll": {b"gone"}})
+
+        self.assertEqual(imports.find_removed_imports(make_pe([(b"libfoo.dll", [b"kept"])]), removed), ())
+        self.assertEqual(imports.find_removed_imports(b"not a PE", removed), ())
+
+    def test_agrees_with_the_fast_check_on_whether_a_binary_is_hit(self) -> None:
+        removed = RemovedExports({b"libzstd.dll": {b"ZSTD_removed_fn"}})
+        for pe64 in (True, False):
+            cases: list[list[bytes | int]] = [[b"ZSTD_removed_fn"], [b"ZSTD_other"], [1, b"ZSTD_removed_fn"]]
+            for symbols in cases:
+                with self.subTest(pe64=pe64, symbols=symbols):
+                    pe_bytes = make_pe([(b"libzstd.dll", symbols)], pe64=pe64)
+                    hit = imports.imports_removed_export("a.exe", pe_bytes, removed)
+                    self.assertEqual(bool(imports.find_removed_imports(pe_bytes, removed)), hit)
 
 
 if __name__ == "__main__":

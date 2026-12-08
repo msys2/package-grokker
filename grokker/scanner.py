@@ -10,15 +10,15 @@ from typing import IO
 from grokker.io.download import download_to_tempfile
 from grokker.io.errors import PackageError, format_exception
 from grokker.io.retry import read_archive
-from grokker.models import PackageFailure, PackageRepo, RemovedExports, RepoPackage
+from grokker.models import Finding, Identified, PackageFailure, PackageRepo, RemovedExports, RepoPackage
 from grokker.pe.archive import expected_pe_paths, iter_pe_binaries
-from grokker.pe.imports import imports_removed_export
+from grokker.pe.imports import find_removed_imports, imports_removed_export
 
 DEFAULT_MAX_WORKERS = 8
 
 
 class ImportScanner:
-    """Callable that returns the package if any of its PE binaries imports something in `removed`.
+    """Callable that returns a Finding if any of a package's PE binaries imports something in `removed`.
 
     Instances are called from many threads at once, so every attribute is read-only after __init__.
     """
@@ -29,11 +29,13 @@ class ImportScanner:
         local_mirror: str | os.PathLike[str] | None = None,
         artifacts: Mapping[str, str | os.PathLike[str]] | None = None,
         verbose: int = 0,
+        explain: bool = False,
     ) -> None:
         self.removed = removed
         self.local_mirror = Path(local_mirror) if local_mirror is not None else None
         self.artifacts = {k: Path(v) for k, v in artifacts.items()} if artifacts else None
         self.verbose = verbose
+        self.explain = explain
 
     def _is_artifact(self, pkg: RepoPackage) -> bool:
         return bool(self.artifacts and pkg.name in self.artifacts)
@@ -47,15 +49,16 @@ class ImportScanner:
 
         return download_to_tempfile(f"{pkg.db.url}/{pkg.filename}")
 
-    def _scan[P: RepoPackage](self, pkg: P, expected_pe_files: frozenset[str] | None) -> P | None:
+    def _scan(self, pkg: RepoPackage, expected_pe_files: frozenset[str] | None) -> Finding | None:
         with self._open_package(pkg) as pkgfile, closing(iter_pe_binaries(pkgfile, expected_pe_files)) as members:
             for member_name, data in members:
                 if imports_removed_export(member_name, data, self.removed, self.verbose):
-                    return pkg
-
+                    # Explaining re-parses one binary; it only happens for hits, never on the scan path.
+                    matches = find_removed_imports(data, self.removed) if self.explain else ()
+                    return Finding(pkg.name, pkg.base, member_name, matches)
         return None
 
-    def __call__[P: RepoPackage](self, pkg: P) -> P | None:
+    def __call__(self, pkg: RepoPackage) -> Finding | None:
         # Local artifacts are new builds, so the repo's .files list does not describe them: no early exit for those
         expected_pe_files: frozenset[str] | None = None
 
@@ -70,23 +73,25 @@ class ImportScanner:
         return read_archive(lambda: self._scan(pkg, expected_pe_files), remote=is_remote)
 
 
-def find_affected_pkgbases[P: RepoPackage](
+def find_affected_pkgbases[P: RepoPackage, R: Identified](
     repo: PackageRepo[P],
     package: str | Iterable[str],
-    scan: Callable[[P], P | None],
+    scan: Callable[[P], R | None],
     *,
     failures: list[PackageFailure] | None = None,
     max_workers: int = DEFAULT_MAX_WORKERS,
+    on_flagged: Callable[[R], None] | None = None,
 ) -> Generator[str]:
     """Scan the reverse dependencies of `package` and yield the pkgbase of each one that `scan` flags.
 
     Scans reverse dependencies (`requiredby`) transitively, plus packages that directly makedepend on `package`.
     Per-package errors go to `failures` when given, otherwise they raise PackageError.
+    `on_flagged` sees every flagged result (several per pkgbase for split packages), in the caller's thread.
     """
     with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
-        makedepend: dict[str, concurrent.futures.Future[P | None]] = {}
-        done: dict[str, concurrent.futures.Future[P | None]] = {}
-        future_to_pkg: dict[concurrent.futures.Future[P | None], str] = {}
+        makedepend: dict[str, concurrent.futures.Future[R | None]] = {}
+        done: dict[str, concurrent.futures.Future[R | None]] = {}
+        future_to_pkg: dict[concurrent.futures.Future[R | None], str] = {}
 
         todo = {package} if isinstance(package, str) else set(package)
 
@@ -141,6 +146,8 @@ def find_affected_pkgbases[P: RepoPackage](
                     continue
                 raise PackageError(f"Failed to grok package {pkgname}: {reason}") from exc
             if result is not None:
+                if on_flagged is not None:
+                    on_flagged(result)
                 # pacman defaults pkgbase to the package name when %BASE% is absent.
                 base = result.base or result.name
                 if base not in seen_bases:

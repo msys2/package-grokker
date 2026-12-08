@@ -13,9 +13,10 @@ from builders import make_fake_pe, make_pe, make_tar_zst, make_tar_zst_entries, 
 from fakes import FakeDB, FakeHTTPResponse, FakePE, FakePkg, FakeRepo
 from grokker import models, scanner
 from grokker.io import errors
+from grokker.models import ImportMatch
 from grokker.pe import imports
 from grokker.pe.imports import FastCheck
-from harness import make_scanner, patch_sleep, start_file_server
+from harness import assert_flags, make_scanner, patch_sleep, start_file_server
 
 
 class ImportScannerTests(unittest.TestCase):
@@ -40,7 +41,7 @@ class ImportScannerTests(unittest.TestCase):
         )
 
         searcher = make_scanner({b"libfoo-1.dll": set()}, local_mirror=str(self.tmpdir))
-        self.assertIs(searcher(pkg), pkg)
+        assert_flags(self, searcher(pkg), pkg)
 
     def test_matches_specific_removed_symbol_and_ignores_unrelated_symbols(self) -> None:
         hit_pkg = FakePkg(name="hit", files=["ucrt64/bin/hit.exe"])
@@ -58,7 +59,7 @@ class ImportScannerTests(unittest.TestCase):
         )
 
         searcher = make_scanner({b"libfoo-1.dll": {b"foo_removed"}}, local_mirror=str(self.tmpdir))
-        self.assertIs(searcher(hit_pkg), hit_pkg)
+        assert_flags(self, searcher(hit_pkg), hit_pkg)
         self.assertIsNone(searcher(miss_pkg))
 
     def test_skips_packages_without_pe_files_without_opening_archive(self) -> None:
@@ -81,7 +82,7 @@ class ImportScannerTests(unittest.TestCase):
                     {member: make_fake_pe(imports={"libfoo.dll": ["bad_sym"]})},
                 )
                 searcher = make_scanner({b"libfoo.dll": {b"bad_sym"}}, local_mirror=str(self.tmpdir))
-                self.assertIs(searcher(pkg), pkg)
+                assert_flags(self, searcher(pkg), pkg)
 
     def test_ignores_invalid_pe_files_and_continues_scanning(self) -> None:
         pkg = FakePkg(
@@ -97,7 +98,7 @@ class ImportScannerTests(unittest.TestCase):
             },
         )
         searcher = make_scanner({b"libfoo.dll": {b"bad_sym"}}, local_mirror=str(self.tmpdir))
-        self.assertIs(searcher(pkg), pkg)
+        assert_flags(self, searcher(pkg), pkg)
 
     def test_prefers_artifact_override_even_if_old_sync_db_had_no_pe_files(self) -> None:
         pkg = FakePkg(name="updated-pkg", files=["ucrt64/share/readme.txt"])
@@ -111,7 +112,7 @@ class ImportScannerTests(unittest.TestCase):
             local_mirror=str(self.tmpdir),
             artifacts={pkg.name: artifact_path},
         )
-        self.assertIs(searcher(pkg), pkg)
+        assert_flags(self, searcher(pkg), pkg)
 
     def test_downloads_remote_package_over_http(self) -> None:
         server, base_url = start_file_server(self.tmpdir)
@@ -130,7 +131,7 @@ class ImportScannerTests(unittest.TestCase):
         )
 
         searcher = make_scanner({b"libfoo.dll": {b"boom"}})
-        self.assertIs(searcher(pkg), pkg)
+        assert_flags(self, searcher(pkg), pkg)
 
 
 class ImportScannerFastPathTests(unittest.TestCase):
@@ -155,7 +156,7 @@ class ImportScannerFastPathTests(unittest.TestCase):
             "parse_data_directories",
             side_effect=AssertionError("fast path should not call parse_data_directories"),
         ):
-            self.assertIs(searcher(hit_pkg), hit_pkg)
+            assert_flags(self, searcher(hit_pkg), hit_pkg)
             self.assertIsNone(searcher(miss_pkg))
 
     @mock.patch("grokker.io.download.urlopen")
@@ -176,7 +177,7 @@ class ImportScannerFastPathTests(unittest.TestCase):
                 autospec=True,
             ) as mock_parse,
         ):
-            self.assertIs(searcher(pkg), pkg)
+            assert_flags(self, searcher(pkg), pkg)
             self.assertEqual(mock_parse.call_count, 1)
 
     @mock.patch("grokker.io.download.urlopen")
@@ -225,7 +226,7 @@ class ImportScannerFastPathTests(unittest.TestCase):
                 {b"libfoo.dll": {b"gone_sym"}},
                 artifacts={pkg.name: str(artifact_path)},
             )
-            self.assertIs(artifact_searcher(pkg), pkg)
+            assert_flags(self, artifact_searcher(pkg), pkg)
 
     @mock.patch("grokker.io.download.urlopen")
     def test_retry_keeps_expected_pe_files_intact(self, mock_urlopen: mock.MagicMock) -> None:
@@ -252,9 +253,50 @@ class ImportScannerFastPathTests(unittest.TestCase):
             files=["ucrt64/bin/first.dll", "ucrt64/bin/second.dll"],
         )
 
-        self.assertIs(searcher(pkg), pkg)
+        assert_flags(self, searcher(pkg), pkg)
         self.assertEqual(mock_urlopen.call_count, 2)
         self.assertEqual(mock_sleep.call_count, 1)
+
+
+class ImportScannerExplainTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmpdir = Path(self._tmp.name)
+        self.pkg = FakePkg(name="app", files=["ucrt64/bin/app.exe", "ucrt64/bin/other.dll"])
+        write_pkg_archive(
+            self.tmpdir / self.pkg.filename,
+            {
+                "ucrt64/bin/other.dll": make_pe([(b"kernel32.dll", [b"ExitProcess"])]),
+                "ucrt64/bin/app.exe": make_pe([(b"libfoo.dll", [b"foo_keep", b"foo_gone"])]),
+            },
+        )
+        self.removed = {b"libfoo.dll": {b"foo_gone"}}
+
+    def test_finding_names_the_binary_but_skips_matches_by_default(self) -> None:
+        finding = assert_flags(self, make_scanner(self.removed, local_mirror=str(self.tmpdir))(self.pkg), self.pkg)
+
+        self.assertEqual(finding.member, "ucrt64/bin/app.exe")
+        self.assertEqual(finding.matches, ())
+
+    def test_explain_adds_the_removed_imports_found(self) -> None:
+        scan = make_scanner(self.removed, local_mirror=str(self.tmpdir), explain=True)
+        finding = assert_flags(self, scan(self.pkg), self.pkg)
+
+        self.assertEqual(finding.member, "ucrt64/bin/app.exe")
+        self.assertEqual(finding.matches, (ImportMatch("libfoo.dll", ("foo_gone",)),))
+
+    def test_explain_never_runs_the_slow_parse_for_clean_packages(self) -> None:
+        scan = make_scanner({b"libother.dll": {b"x"}}, local_mirror=str(self.tmpdir), explain=True)
+
+        with mock.patch.object(scanner, "find_removed_imports", side_effect=AssertionError("explained a clean pkg")):
+            self.assertIsNone(scan(self.pkg))
+
+    def test_without_explain_the_slow_parse_is_never_used(self) -> None:
+        scan = make_scanner(self.removed, local_mirror=str(self.tmpdir))
+
+        with mock.patch.object(scanner, "find_removed_imports", side_effect=AssertionError("explained without flag")):
+            self.assertIsNotNone(scan(self.pkg))
 
 
 class FindAffectedPkgbasesTests(unittest.TestCase):

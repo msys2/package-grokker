@@ -8,10 +8,12 @@ from pathlib import Path
 from grokker.abi_diff import removed_exports
 from grokker.io.errors import PackageError
 from grokker.io.repo import open_repo, package_url
-from grokker.models import PackageFailure, PackageRepo, RemovedExports, RepoPackage
+from grokker.json_report import build_report, write_report
+from grokker.models import Finding, PackageFailure, PackageRepo, RemovedExports, RepoPackage
 from grokker.reporting import (
     emit_error,
     log_group,
+    print_findings,
     print_removed_exports,
     report_failures,
     report_rebuilds_needed,
@@ -64,6 +66,17 @@ def build_parser() -> argparse.ArgumentParser:
         action=argparse.BooleanOptionalAction,
         default=None,
         help="emit an error and exit non-zero when reverse dependencies need rebuilding (default: on, off for search)",
+    )
+    parser.add_argument(
+        "--explain",
+        action="store_true",
+        help="after the scan, say on stderr which binary imports what for each flagged package (stdout is unchanged)",
+    )
+    parser.add_argument(
+        "--json-report",
+        type=Path,
+        metavar="PATH",
+        help="also write the removed exports, flagged packages and failures to PATH as JSON (stdout is unchanged)",
     )
     subparser = parser.add_subparsers(title="subcommands", dest="cmd", required=True)
 
@@ -182,9 +195,18 @@ def run(options: argparse.Namespace, plan: ScanPlan, repo: PackageRepo[RepoPacka
             print_removed_exports(plan.removed)
 
     affected_pkgbases: list[str] = []
+    findings: list[Finding] = []
     if plan.removed:
-        scanner = ImportScanner(plan.removed, local_mirror, plan.artifacts, verbose=options.verbose)
-        for pkgbase in find_affected_pkgbases(repo, plan.start_packages, scanner, failures=plan.failures):
+        scanner = ImportScanner(
+            plan.removed,
+            local_mirror,
+            plan.artifacts,
+            verbose=options.verbose,
+            explain=options.explain or options.json_report is not None,
+        )
+        for pkgbase in find_affected_pkgbases(
+            repo, plan.start_packages, scanner, failures=plan.failures, on_flagged=findings.append
+        ):
             if options.verbose and not affected_pkgbases:
                 print()
             print(pkgbase)
@@ -193,14 +215,35 @@ def run(options: argparse.Namespace, plan: ScanPlan, repo: PackageRepo[RepoPacka
     if affected_pkgbases and options.fail_on_rebuild:
         report_rebuilds_needed(affected_pkgbases, options.repo)
 
+    if options.explain:
+        print_findings(findings)
+
     if plan.failures:
         report_failures(plan.failures)
-        return EXIT_FAILED
+        exit_code = EXIT_FAILED
+    elif affected_pkgbases and options.fail_on_rebuild:
+        exit_code = EXIT_REBUILD_NEEDED
+    else:
+        exit_code = EXIT_OK
 
-    if affected_pkgbases and options.fail_on_rebuild:
-        return EXIT_REBUILD_NEEDED
+    if options.json_report is not None:
+        report = build_report(
+            repo=options.repo,
+            command=options.cmd,
+            removed=plan.removed,
+            start_packages=plan.start_packages,
+            affected_pkgbases=affected_pkgbases,
+            findings=findings,
+            failures=plan.failures,
+            exit_code=exit_code,
+        )
+        try:
+            write_report(options.json_report, report)
+        except OSError as exc:
+            emit_error(f"Failed to write JSON report '{options.json_report}': {exc}")
+            return EXIT_FAILED
 
-    return EXIT_OK
+    return exit_code
 
 
 def main(argv: list[str] | None = None) -> int:
