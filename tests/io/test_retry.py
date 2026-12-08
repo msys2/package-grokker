@@ -3,19 +3,14 @@ from __future__ import annotations
 import unittest
 from unittest import mock
 
-from grokker import errors, retry
-
-from support import (
-    FakeHTTPResponse,
-    FakePkg,
-    make_scanner,
-    make_tar_zst,
-    patch_sleep,
-)
+from builders import make_tar_zst
+from fakes import FakeHTTPResponse, FakePkg
+from grokker.io import errors, retry
+from harness import make_scanner, patch_sleep
 
 
 class ArchiveReadRetryTests(unittest.TestCase):
-    @mock.patch("grokker.download.urlopen")
+    @mock.patch("grokker.io.download.urlopen")
     def test_retries_corrupt_remote_archive_then_succeeds(self, mock_urlopen: mock.MagicMock) -> None:
         mock_sleep = patch_sleep(self)
         good_archive = make_tar_zst({"ucrt64/bin/not_a_pe.exe": b"not a valid PE"})
@@ -34,7 +29,7 @@ class ArchiveReadRetryTests(unittest.TestCase):
         self.assertEqual(mock_urlopen.call_count, 2)
         self.assertEqual(mock_sleep.call_count, 1)
 
-    @mock.patch("grokker.download.urlopen")
+    @mock.patch("grokker.io.download.urlopen")
     def test_fails_cleanly_after_repeated_corrupt_remote_archive(self, mock_urlopen: mock.MagicMock) -> None:
         mock_sleep = patch_sleep(self)
         mock_urlopen.side_effect = [

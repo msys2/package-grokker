@@ -2,21 +2,20 @@ from __future__ import annotations
 
 import enum
 import struct
-import sys
 import threading
 from collections.abc import Generator, Mapping
 from collections.abc import Set as AbstractSet
 from contextlib import closing, contextmanager
-from typing import IO
 
 import pefile
 
-from grokker.archive import iter_pe_binaries
 from grokker.models import RemovedExports
+from grokker.pe.common import MAX_SYMBOLS, emit_pe_warnings
 
 _pefile_lock = threading.Lock()
 _pefile_refcount = 0
 _pefile_orig_max_import_symbols: int | None = None
+
 
 _IMPORT_DESC_STRUCT = struct.Struct("<5I")
 _THUNK_STRUCT_32 = struct.Struct("<I")
@@ -25,7 +24,6 @@ _DESC_CHUNK_ENTRIES = 64
 _THUNK_CHUNK_ENTRIES = 512
 _MAX_IMPORT_DESCRIPTORS = 4096
 _MAX_IMPORT_THUNKS = 0x10000
-_MAX_SYMBOLS = 0x10000
 
 
 class FastCheck(enum.Enum):
@@ -60,17 +58,6 @@ def pefile_import_limit_at_least(max_symbols: int) -> Generator[None]:
 
                 if orig is not None and pefile.MAX_IMPORT_SYMBOLS != orig:
                     pefile.MAX_IMPORT_SYMBOLS = orig  # ty: ignore[invalid-assignment]
-
-
-def _emit_pe_warnings(member_name: str, pe: pefile.PE, verbose: int) -> None:
-    if verbose < 2:
-        return
-
-    warnings = pe.get_warnings()
-    if warnings:
-        lines = [f"Warnings for {member_name}:"]
-        lines.extend(f"  > {w}" for w in warnings)
-        print("\n".join(lines), file=sys.stderr)
 
 
 def _descriptor_imports_any_symbol(
@@ -211,16 +198,16 @@ def imports_removed_export(member_name: str, data: bytes, removed: RemovedExport
     by_dll = removed.by_dll
 
     try:
-        with closing(pefile.PE(data=data, fast_load=True, max_symbol_exports=_MAX_SYMBOLS)) as pe:
+        with closing(pefile.PE(data=data, fast_load=True, max_symbol_exports=MAX_SYMBOLS)) as pe:
             verdict = _fast_import_check(pe, by_dll)
             if verdict is not FastCheck.UNSURE:
-                _emit_pe_warnings(member_name, pe, verbose)
+                emit_pe_warnings(member_name, pe, verbose)
                 return verdict is FastCheck.BROKEN
 
-            with pefile_import_limit_at_least(_MAX_SYMBOLS):
+            with pefile_import_limit_at_least(MAX_SYMBOLS):
                 pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"]])
 
-            _emit_pe_warnings(member_name, pe, verbose)
+            emit_pe_warnings(member_name, pe, verbose)
 
             for imp_entry in getattr(pe, "DIRECTORY_ENTRY_IMPORT", ()):
                 removed_symbols = by_dll.get(imp_entry.dll.lower())
@@ -234,26 +221,3 @@ def imports_removed_export(member_name: str, data: bytes, removed: RemovedExport
     except pefile.PEFormatError:
         pass
     return False
-
-
-def exports_for_package(fileobj: IO[bytes], *, verbose: int = 0) -> dict[str, set[bytes]]:
-    package_exports: dict[str, set[bytes]] = {}
-
-    with closing(iter_pe_binaries(fileobj)) as members:
-        for member_name, data in members:
-            try:
-                with closing(pefile.PE(data=data, fast_load=True, max_symbol_exports=_MAX_SYMBOLS)) as pe:
-                    pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_EXPORT"]])
-
-                    _emit_pe_warnings(member_name, pe, verbose)
-
-                    # assume we don't need to worry about ordinal-only exports
-                    export_dir = getattr(pe, "DIRECTORY_ENTRY_EXPORT", None)
-                    if export_dir is not None:
-                        package_exports[member_name] = {exp.name for exp in export_dir.symbols if exp.name is not None}
-                    else:
-                        package_exports[member_name] = set()
-            except pefile.PEFormatError:
-                continue
-
-    return package_exports

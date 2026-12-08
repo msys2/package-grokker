@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from pathlib import PurePosixPath
 
-from grokker.download import is_remote_url, open_url
+from grokker.io.download import is_remote_url, open_url
+from grokker.io.retry import read_archive
 from grokker.models import RemovedExports
-from grokker.pe_inspect import exports_for_package
-from grokker.retry import read_archive
+from grokker.pe.exports import exports_for_package
 
 
 def _exports_for_url(url: str, *, verbose: int = 0) -> dict[str, set[bytes]]:

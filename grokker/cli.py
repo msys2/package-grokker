@@ -6,9 +6,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from grokker.abi_diff import removed_exports
-from grokker.errors import PackageError
+from grokker.io.errors import PackageError
+from grokker.io.repo import open_repo, package_url
 from grokker.models import PackageFailure, PackageRepo, RemovedExports, RepoPackage
-from grokker.repo import open_repo, package_url
 from grokker.reporting import (
     emit_error,
     log_group,

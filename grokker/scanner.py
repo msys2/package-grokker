@@ -7,12 +7,12 @@ from contextlib import AbstractContextManager, closing
 from pathlib import Path
 from typing import IO
 
-from grokker.archive import expected_pe_paths, iter_pe_binaries
-from grokker.download import download_to_tempfile
-from grokker.errors import PackageError, format_exception
+from grokker.io.download import download_to_tempfile
+from grokker.io.errors import PackageError, format_exception
+from grokker.io.retry import read_archive
 from grokker.models import PackageFailure, PackageRepo, RemovedExports, RepoPackage
-from grokker.pe_inspect import imports_removed_export
-from grokker.retry import read_archive
+from grokker.pe.archive import expected_pe_paths, iter_pe_binaries
+from grokker.pe.imports import imports_removed_export
 
 DEFAULT_MAX_WORKERS = 8
 

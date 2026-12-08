@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pacdb
 
-from grokker.errors import ARCHIVE_ERRORS, PackageError, format_exception
+from grokker.io.errors import ARCHIVE_ERRORS, PackageError, format_exception
 from grokker.models import RepoPackage
 
 REPO_OPEN_ERRORS = (

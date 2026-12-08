@@ -10,9 +10,10 @@ from pathlib import Path
 from unittest import mock
 
 import pacdb
-from grokker import cli
 
-from support import FakePE, FakePkg, FakeRepo, make_fake_pe, write_pkg_archive
+from builders import make_fake_pe, write_pkg_archive
+from fakes import FakePE, FakePkg, FakeRepo
+from grokker import cli
 
 
 class CliHarness(unittest.TestCase):
@@ -26,7 +27,7 @@ class CliHarness(unittest.TestCase):
         self.artifact_dir = self.tmpdir / "artifacts"
         self.artifact_dir.mkdir()
 
-        pe_patcher = mock.patch("grokker.pe_inspect.pefile.PE", FakePE)
+        pe_patcher = mock.patch("pefile.PE", FakePE)
         pe_patcher.start()
         self.addCleanup(pe_patcher.stop)
 
@@ -171,7 +172,7 @@ class CliSubcommandTests(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.tmpdir = Path(self._tmp.name)
 
-        pe_patcher = mock.patch("grokker.pe_inspect.pefile.PE", FakePE)
+        pe_patcher = mock.patch("pefile.PE", FakePE)
         pe_patcher.start()
         self.addCleanup(pe_patcher.stop)
 
@@ -317,7 +318,7 @@ class CliSubcommandTests(unittest.TestCase):
         )
 
     def test_search_dll_with_own_list_ignores_positional_symbols(self) -> None:
-        # foo_removed is positional, but libfoo-1.dll has its own list (foo_keep), so only the consumer of foo_keep matches
+        # Positional foo_removed is ignored: libfoo-1.dll has its own list (foo_keep).
         self.assertEqual(
             self._search("-d", "libfoo-1.dll:foo_keep", "foo_removed"),
             ["mingw-w64-consumer-ok"],

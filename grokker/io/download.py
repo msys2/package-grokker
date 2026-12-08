@@ -10,8 +10,8 @@ from typing import IO
 from urllib.parse import urlparse
 from urllib.request import urlopen
 
-from grokker.errors import IncompleteDownloadError, PackageError, format_exception
-from grokker.retry import backoff_delay
+from grokker.io.errors import IncompleteDownloadError, PackageError, format_exception
+from grokker.io.retry import backoff_delay
 
 REQUEST_TIMEOUT = 30
 # Total tries per download

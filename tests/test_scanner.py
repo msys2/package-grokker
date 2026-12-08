@@ -8,24 +8,14 @@ from pathlib import Path
 from unittest import mock
 
 import pefile
-from grokker import errors, models, pe_inspect, scanner
-from grokker.pe_inspect import FastCheck
 
-from support import (
-    FakeDB,
-    FakeHTTPResponse,
-    FakePE,
-    FakePkg,
-    FakeRepo,
-    make_fake_pe,
-    make_pe,
-    make_scanner,
-    make_tar_zst,
-    make_tar_zst_entries,
-    patch_sleep,
-    start_file_server,
-    write_pkg_archive,
-)
+from builders import make_fake_pe, make_pe, make_tar_zst, make_tar_zst_entries, write_pkg_archive
+from fakes import FakeDB, FakeHTTPResponse, FakePE, FakePkg, FakeRepo
+from grokker import models, scanner
+from grokker.io import errors
+from grokker.pe import imports
+from grokker.pe.imports import FastCheck
+from harness import make_scanner, patch_sleep, start_file_server
 
 
 class ImportScannerTests(unittest.TestCase):
@@ -34,7 +24,7 @@ class ImportScannerTests(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.tmpdir = Path(self._tmp.name)
 
-        pe_patcher = mock.patch("grokker.pe_inspect.pefile.PE", FakePE)
+        pe_patcher = mock.patch("pefile.PE", FakePE)
         pe_patcher.start()
         self.addCleanup(pe_patcher.stop)
 
@@ -144,7 +134,7 @@ class ImportScannerTests(unittest.TestCase):
 
 
 class ImportScannerFastPathTests(unittest.TestCase):
-    @mock.patch("grokker.download.urlopen")
+    @mock.patch("grokker.io.download.urlopen")
     def test_fast_path_never_calls_parse_data_directories(self, mock_urlopen: mock.MagicMock) -> None:
         hit_pe = make_pe([(b"libfoo.dll", [b"gone_sym"])], pe64=True)
         miss_pe = make_pe([(b"libfoo.dll", [b"kept_sym"])], pe64=True)
@@ -168,7 +158,7 @@ class ImportScannerFastPathTests(unittest.TestCase):
             self.assertIs(searcher(hit_pkg), hit_pkg)
             self.assertIsNone(searcher(miss_pkg))
 
-    @mock.patch("grokker.download.urlopen")
+    @mock.patch("grokker.io.download.urlopen")
     def test_falls_back_to_parse_data_directories_when_fast_path_is_unsure(self, mock_urlopen: mock.MagicMock) -> None:
         hit_pe = make_pe([(b"libfoo.dll", [b"gone_sym"])], pe64=True)
         archive = make_tar_zst({"ucrt64/bin/app.exe": hit_pe})
@@ -178,7 +168,7 @@ class ImportScannerFastPathTests(unittest.TestCase):
         pkg = FakePkg(name="fallback-pkg")
 
         with (
-            mock.patch.object(pe_inspect, "_fast_import_check", return_value=FastCheck.UNSURE),
+            mock.patch.object(imports, "_fast_import_check", return_value=FastCheck.UNSURE),
             mock.patch.object(
                 pefile.PE,
                 "parse_data_directories",
@@ -189,7 +179,7 @@ class ImportScannerFastPathTests(unittest.TestCase):
             self.assertIs(searcher(pkg), pkg)
             self.assertEqual(mock_parse.call_count, 1)
 
-    @mock.patch("grokker.download.urlopen")
+    @mock.patch("grokker.io.download.urlopen")
     def test_skips_download_when_pkg_files_has_no_pe_binaries(self, mock_urlopen: mock.MagicMock) -> None:
         searcher = make_scanner({b"libfoo.dll": set()})
         pkg = FakePkg(
@@ -200,7 +190,7 @@ class ImportScannerFastPathTests(unittest.TestCase):
         self.assertIsNone(searcher(pkg))
         mock_urlopen.assert_not_called()
 
-    @mock.patch("grokker.download.urlopen")
+    @mock.patch("grokker.io.download.urlopen")
     def test_early_exit_handles_symlinks_and_is_disabled_for_artifacts(self, mock_urlopen: mock.MagicMock) -> None:
         clean_pe = make_pe([(b"KERNEL32.dll", [b"ExitProcess"])], pe64=True)
         bad_pe = make_pe([(b"libfoo.dll", [b"gone_sym"])], pe64=True)
@@ -237,7 +227,7 @@ class ImportScannerFastPathTests(unittest.TestCase):
             )
             self.assertIs(artifact_searcher(pkg), pkg)
 
-    @mock.patch("grokker.download.urlopen")
+    @mock.patch("grokker.io.download.urlopen")
     def test_retry_keeps_expected_pe_files_intact(self, mock_urlopen: mock.MagicMock) -> None:
         mock_sleep = patch_sleep(self)
         clean_pe = make_pe([(b"KERNEL32.dll", [b"ExitProcess"])], pe64=True)

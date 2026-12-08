@@ -7,9 +7,8 @@ from contextlib import closing
 from typing import TYPE_CHECKING
 from unittest import mock
 
-from grokker import archive
-
-from support import make_tar_zst_entries
+from builders import make_tar_zst_entries
+from grokker.pe import archive
 
 if TYPE_CHECKING:
     from _typeshed import WriteableBuffer

@@ -1,19 +1,15 @@
 from __future__ import annotations
 
-import io
 import threading
 import unittest
 from unittest import mock
 
 import pefile
-from grokker import pe_inspect
-from grokker.models import RemovedExports
-from grokker.pe_inspect import FastCheck
 
-from support import (
-    make_pe,
-    make_tar_zst,
-)
+from builders import make_pe
+from grokker.models import RemovedExports
+from grokker.pe import imports
+from grokker.pe.imports import FastCheck
 
 
 class FastImportPreFilterTests(unittest.TestCase):
@@ -45,7 +41,7 @@ class FastImportPreFilterTests(unittest.TestCase):
                 )
                 pe = pefile.PE(data=pe_bytes, fast_load=True)
                 try:
-                    fast = pe_inspect._fast_import_check(pe, removed_by_dll)
+                    fast = imports._fast_import_check(pe, removed_by_dll)
                 finally:
                     pe.close()
 
@@ -78,7 +74,7 @@ class FastImportPreFilterTests(unittest.TestCase):
                 with self.subTest(pe64=pe64, case=label):
                     pe = pefile.PE(data=pe_bytes, fast_load=True)
                     try:
-                        fast = pe_inspect._fast_import_check(pe, removed_by_dll)
+                        fast = imports._fast_import_check(pe, removed_by_dll)
                     finally:
                         pe.close()
 
@@ -94,7 +90,7 @@ class FastImportPreFilterTests(unittest.TestCase):
         removed_by_dll = {b"libfoo.dll": {b"broken_sym"}}
         pe = pefile.PE(data=pe_bytes, fast_load=True)
         try:
-            fast = pe_inspect._fast_import_check(pe, removed_by_dll)
+            fast = imports._fast_import_check(pe, removed_by_dll)
         finally:
             pe.close()
 
@@ -105,7 +101,7 @@ class FastImportPreFilterTests(unittest.TestCase):
         pe_bytes = make_pe([], pe64=True)
         pe = pefile.PE(data=pe_bytes, fast_load=True)
         try:
-            fast = pe_inspect._fast_import_check(pe, {b"libfoo.dll": set()})
+            fast = imports._fast_import_check(pe, {b"libfoo.dll": set()})
         finally:
             pe.close()
 
@@ -113,7 +109,7 @@ class FastImportPreFilterTests(unittest.TestCase):
 
     def test_returns_unsure_for_fallback_cases(self) -> None:
         # Non-PE / mocked PE without OPTIONAL_HEADER.DATA_DIRECTORY
-        self.assertIs(pe_inspect._fast_import_check(mock.Mock(), {b"libfoo.dll": set()}), FastCheck.UNSURE)
+        self.assertIs(imports._fast_import_check(mock.Mock(), {b"libfoo.dll": set()}), FastCheck.UNSURE)
 
         # Empty ILT while IAT holds the real thunks -> defer to pefile
         pe_bytes = make_pe(
@@ -123,25 +119,20 @@ class FastImportPreFilterTests(unittest.TestCase):
         )
         pe = pefile.PE(data=pe_bytes, fast_load=True)
         try:
-            fast = pe_inspect._fast_import_check(pe, {b"libfoo.dll": {b"broken_sym"}})
+            fast = imports._fast_import_check(pe, {b"libfoo.dll": {b"broken_sym"}})
         finally:
             pe.close()
 
         self.assertIs(fast, FastCheck.UNSURE)
 
 
-class ExportsAndLimitTests(unittest.TestCase):
-    def test_exports_for_package_reads_zstd_tar_via_stdlib(self) -> None:
-        archive = make_tar_zst({"ucrt64/bin/not_a_pe.dll": b"not a valid PE"})
-        exports = pe_inspect.exports_for_package(io.BytesIO(archive))
-        self.assertEqual(exports, {})
-
+class ImportLimitTests(unittest.TestCase):
     def test_pefile_max_import_symbols_thread_safe_restore(self) -> None:
         orig = pefile.MAX_IMPORT_SYMBOLS
         barrier = threading.Barrier(4)
 
         def worker() -> None:
-            with pe_inspect.pefile_import_limit_at_least(0x10000):
+            with imports.pefile_import_limit_at_least(0x10000):
                 barrier.wait(timeout=5)
                 self.assertGreaterEqual(pefile.MAX_IMPORT_SYMBOLS, 0x10000)
 
@@ -161,19 +152,19 @@ class FastPathLockTests(unittest.TestCase):
         pe_bytes = make_pe([(b"libfoo.dll", [b"gone_sym"])], pe64=True)
         removed = RemovedExports({b"libfoo.dll": {b"gone_sym"}})
 
-        with mock.patch.object(pe_inspect, "pefile_import_limit_at_least", side_effect=AssertionError("lock taken")):
-            self.assertTrue(pe_inspect.imports_removed_export("app.exe", pe_bytes, removed))
+        with mock.patch.object(imports, "pefile_import_limit_at_least", side_effect=AssertionError("lock taken")):
+            self.assertTrue(imports.imports_removed_export("app.exe", pe_bytes, removed))
             clean = make_pe([(b"kernel32.dll", [b"ExitProcess"])], pe64=True)
-            self.assertFalse(pe_inspect.imports_removed_export("app.exe", clean, removed))
+            self.assertFalse(imports.imports_removed_export("app.exe", clean, removed))
 
     def test_fallback_takes_the_lock_exactly_once(self) -> None:
         pe_bytes = make_pe([(b"libfoo.dll", [b"gone_sym"])], pe64=True, empty_ilt_with_iat=True)
         removed = RemovedExports({b"libfoo.dll": {b"gone_sym"}})
 
         with mock.patch.object(
-            pe_inspect, "pefile_import_limit_at_least", wraps=pe_inspect.pefile_import_limit_at_least
+            imports, "pefile_import_limit_at_least", wraps=imports.pefile_import_limit_at_least
         ) as lock:
-            self.assertTrue(pe_inspect.imports_removed_export("app.exe", pe_bytes, removed))
+            self.assertTrue(imports.imports_removed_export("app.exe", pe_bytes, removed))
         lock.assert_called_once()
 
 

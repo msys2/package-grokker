@@ -4,7 +4,7 @@ import random
 import time
 from collections.abc import Callable
 
-from grokker.errors import ARCHIVE_ERRORS, PackageError
+from grokker.io.errors import ARCHIVE_ERRORS, PackageError
 
 # Total tries for reading a remote archive
 ARCHIVE_READ_ATTEMPTS = 3

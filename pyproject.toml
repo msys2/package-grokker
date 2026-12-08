@@ -45,10 +45,12 @@ packages = ["grokker"]
 addopts = ["-v"]
 minversion = "9.0"
 testpaths = ["tests"]
+# Shared fakes/builders live next to the tests and are imported by plain module name.
+pythonpath = ["tests"]
 
 [tool.ruff]
 line-length = 120
-src = ["grokker", "tests"]
+src = [".", "tests"]
 
 [tool.ruff.lint]
 extend-select = [

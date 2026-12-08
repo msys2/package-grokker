@@ -5,11 +5,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from grokker.repo import open_repo
+from grokker.io.repo import open_repo
 
 
 class OpenRepoTests(unittest.TestCase):
-    @mock.patch("grokker.repo.pacdb.Database")
+    @mock.patch("grokker.io.repo.pacdb.Database")
     def test_open_repo_resolves_local_mirror_paths(self, mock_db: mock.MagicMock) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             base = Path(tmpdir).resolve()

@@ -5,15 +5,12 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from grokker import abi_diff, cli, errors, scanner
+from builders import make_fake_pe, write_pkg_archive
+from fakes import FakePE
+from grokker import abi_diff, cli, scanner
+from grokker.io import errors
 from grokker.models import RemovedExports
-
-from support import (
-    FakePE,
-    make_fake_pe,
-    start_file_server,
-    write_pkg_archive,
-)
+from harness import start_file_server
 from test_cli import CliHarness
 
 NEW_LIBFOO = "ucrt64/bin/libfoo-1.dll"
@@ -25,7 +22,7 @@ class RemovedExportsDiffTests(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.tmpdir = Path(self._tmp.name)
 
-        pe_patcher = mock.patch("grokker.pe_inspect.pefile.PE", FakePE)
+        pe_patcher = mock.patch("pefile.PE", FakePE)
         pe_patcher.start()
         self.addCleanup(pe_patcher.stop)
 
