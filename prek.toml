@@ -48,7 +48,7 @@ hooks = [
 
 [[repos]]
 repo = "https://github.com/astral-sh/uv-pre-commit"
-rev = "81f5f4cd875cc74ecfdfae601ae47d3fd200ad8d"  # frozen: 0.13.10
+rev = "a4082238db3c89d91d857df2399780762c2cdf73"  # frozen: 0.13.13
 hooks = [
   { id = "uv-lock" },
 ]
@@ -63,7 +63,7 @@ hooks = [
 
 [[repos]]
 repo = "https://github.com/astral-sh/ty-pre-commit"
-rev = "3d5db9d8520eed06d2717bd6f5d9bc1383faddb2"  # frozen: v0.0.114
+rev = "22c2950f1fa39cfbf1d44b790dbf624c9ca032c8"  # frozen: v1.3.0
 hooks = [
   { id = "ty" },
 ]
