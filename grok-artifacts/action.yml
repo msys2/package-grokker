@@ -59,7 +59,7 @@ runs:
           args+=(--json-report "${report_path}")
         fi
         args+=(--json-report "${report_path}")
-        python -u -P -m grokker "${args[@]}" -v -e "${repo,,}" artifact_dir "${packagepath}"
+        python -u -P -m grokker "${args[@]}" -v --explain -e "${repo,,}" artifact_dir "${packagepath}"
 
     # Also runs when the scan failed: the report is most useful exactly then
     - name: Upload report
