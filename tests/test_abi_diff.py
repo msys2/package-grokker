@@ -8,7 +8,7 @@ from grokker import cli, scanner
 from test_cli_compat import CliHarness
 from test_regressions import make_fake_pe, write_pkg_archive
 
-NEW_LIBFOO = "mingw64/bin/libfoo-1.dll"
+NEW_LIBFOO = "ucrt64/bin/libfoo-1.dll"
 
 
 class AbiDiffGateTests(CliHarness):
@@ -49,7 +49,7 @@ class AbiDiffGateTests(CliHarness):
         self.assertNotIn("consumer-ok", stdout)
 
     def test_removed_dll_flags_every_importer(self) -> None:
-        self.write_new_libfoo({"mingw64/bin/libfoo-2.dll": make_fake_pe(exports=["foo_keep", "foo_removed"])})
+        self.write_new_libfoo({"ucrt64/bin/libfoo-2.dll": make_fake_pe(exports=["foo_keep", "foo_removed"])})
 
         code, stdout, _searcher_cls = self.run_and_capture_scan()
 
@@ -63,8 +63,8 @@ class AbiDiffGateTests(CliHarness):
     def test_mixed_noop_and_breaking_artifacts_scan_only_for_breaking_one(self) -> None:
         self.write_new_libfoo({NEW_LIBFOO: make_fake_pe(exports=["foo_keep"])})
         # consumer-ok is rebuilt with identical exports (none): must not widen the scan or be listed.
-        ok_artifact = self.artifact_dir / "mingw-w64-x86_64-consumer-ok-2.0-1-any.pkg.tar.zst"
-        write_pkg_archive(ok_artifact, {"mingw64/bin/ok.exe": make_fake_pe(imports={"libfoo-1.dll": ["foo_keep"]})})
+        ok_artifact = self.artifact_dir / "mingw-w64-ucrt-x86_64-consumer-ok-2.0-1-any.pkg.tar.zst"
+        write_pkg_archive(ok_artifact, {"ucrt64/bin/ok.exe": make_fake_pe(imports={"libfoo-1.dll": ["foo_keep"]})})
 
         code, stdout, _searcher_cls = self.run_and_capture_scan()
 

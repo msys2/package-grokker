@@ -29,43 +29,43 @@ class CliHarness(unittest.TestCase):
         pe_patcher.start()
         self.addCleanup(pe_patcher.stop)
 
-        repo_dir = self.mirror / "mingw" / "mingw64"
+        repo_dir = self.mirror / "mingw" / "ucrt64"
         lib = FakePkg(
-            name="mingw-w64-x86_64-libfoo",
+            name="mingw-w64-ucrt-x86_64-libfoo",
             base="mingw-w64-libfoo",
-            filename="mingw-w64-x86_64-libfoo-1.0-1-any.pkg.tar.zst",
-            files=["mingw64/bin/libfoo-1.dll"],
-            requiredby=["mingw-w64-x86_64-consumer-hit", "mingw-w64-x86_64-consumer-ok"],
+            filename="mingw-w64-ucrt-x86_64-libfoo-1.0-1-any.pkg.tar.zst",
+            files=["ucrt64/bin/libfoo-1.dll"],
+            requiredby=["mingw-w64-ucrt-x86_64-consumer-hit", "mingw-w64-ucrt-x86_64-consumer-ok"],
         )
         hit = FakePkg(
-            name="mingw-w64-x86_64-consumer-hit",
+            name="mingw-w64-ucrt-x86_64-consumer-hit",
             base="mingw-w64-consumer-hit",
-            filename="mingw-w64-x86_64-consumer-hit-1.0-1-any.pkg.tar.zst",
-            files=["mingw64/bin/hit.exe"],
+            filename="mingw-w64-ucrt-x86_64-consumer-hit-1.0-1-any.pkg.tar.zst",
+            files=["ucrt64/bin/hit.exe"],
         )
         ok = FakePkg(
-            name="mingw-w64-x86_64-consumer-ok",
+            name="mingw-w64-ucrt-x86_64-consumer-ok",
             base="mingw-w64-consumer-ok",
-            filename="mingw-w64-x86_64-consumer-ok-1.0-1-any.pkg.tar.zst",
-            files=["mingw64/bin/ok.exe"],
+            filename="mingw-w64-ucrt-x86_64-consumer-ok-1.0-1-any.pkg.tar.zst",
+            files=["ucrt64/bin/ok.exe"],
         )
         self.repo = FakeRepo([lib, hit, ok])
 
         write_pkg_archive(
             repo_dir / lib.filename,
-            {"mingw64/bin/libfoo-1.dll": make_fake_pe(exports=["foo_keep", "foo_removed"])},
+            {"ucrt64/bin/libfoo-1.dll": make_fake_pe(exports=["foo_keep", "foo_removed"])},
         )
         write_pkg_archive(
             repo_dir / hit.filename,
-            {"mingw64/bin/hit.exe": make_fake_pe(imports={"libfoo-1.dll": ["foo_removed"]})},
+            {"ucrt64/bin/hit.exe": make_fake_pe(imports={"libfoo-1.dll": ["foo_removed"]})},
         )
         write_pkg_archive(
             repo_dir / ok.filename,
-            {"mingw64/bin/ok.exe": make_fake_pe(imports={"libfoo-1.dll": ["foo_keep"]})},
+            {"ucrt64/bin/ok.exe": make_fake_pe(imports={"libfoo-1.dll": ["foo_keep"]})},
         )
 
     def write_new_libfoo(self, files: dict[str, bytes]) -> Path:
-        return write_pkg_archive(self.artifact_dir / "mingw-w64-x86_64-libfoo-2.0-1-any.pkg.tar.zst", files)
+        return write_pkg_archive(self.artifact_dir / "mingw-w64-ucrt-x86_64-libfoo-2.0-1-any.pkg.tar.zst", files)
 
     def run_update_check(self, argv: list[str]) -> tuple[int, str, str]:
         stdout = io.StringIO()
@@ -84,20 +84,20 @@ class CliHarness(unittest.TestCase):
 
     def action_argv(self, *extra: str) -> list[str]:
         # Same shape as action.yml: [args...] -v -e <repo> artifact_dir <path> (plus -l for the test mirror).
-        return [*extra, "-v", "-e", "mingw64", "-l", str(self.mirror), "artifact_dir", str(self.artifact_dir)]
+        return [*extra, "-v", "-e", "ucrt64", "-l", str(self.mirror), "artifact_dir", str(self.artifact_dir)]
 
 
 class ActionInvocationTests(CliHarness):
     def setUp(self) -> None:
         super().setUp()
-        self.write_new_libfoo({"mingw64/bin/libfoo-1.dll": make_fake_pe(exports=["foo_keep"])})
+        self.write_new_libfoo({"ucrt64/bin/libfoo-1.dll": make_fake_pe(exports=["foo_keep"])})
 
     def test_default_exits_2_and_lists_affected_pkgbase(self) -> None:
         code, stdout, stderr = self.run_update_check(self.action_argv())
 
         self.assertEqual(code, 2, msg=stderr)
         self.assertEqual(stdout.strip().splitlines()[-1], "mingw-w64-consumer-hit")
-        self.assertIn("1 package(s) need rebuilding in 'mingw64'", stderr)
+        self.assertIn("1 package(s) need rebuilding in 'ucrt64'", stderr)
 
     def test_no_fail_on_rebuild_exits_0_but_still_prints_affected(self) -> None:
         code, stdout, stderr = self.run_update_check(self.action_argv("--no-fail-on-rebuild"))
@@ -119,25 +119,25 @@ class ActionInvocationTests(CliHarness):
 
         self.assertIn("::group::Removed DLLs/Symbols", stdout)
         self.assertIn("::endgroup::", stdout)
-        self.assertIn("::error::1 package(s) need rebuilding in 'mingw64'", stdout)
+        self.assertIn("::error::1 package(s) need rebuilding in 'ucrt64'", stdout)
 
     def test_missing_artifact_dir_is_a_usage_error(self) -> None:
         code, _stdout, stderr = self.run_update_check(
-            ["-e", "mingw64", "-l", str(self.mirror), "artifact_dir", str(self.tmpdir / "nope")]
+            ["-e", "ucrt64", "-l", str(self.mirror), "artifact_dir", str(self.tmpdir / "nope")]
         )
 
         self.assertEqual(code, 2)
         self.assertIn("dir does not exist or is not a directory", stderr)
 
     def test_export_diff_failure_exits_1(self) -> None:
-        corrupt = self.artifact_dir / "mingw-w64-x86_64-libfoo-2.0-1-any.pkg.tar.zst"
+        corrupt = self.artifact_dir / "mingw-w64-ucrt-x86_64-libfoo-2.0-1-any.pkg.tar.zst"
         corrupt.write_bytes(b"not a zstd archive")
 
         code, _stdout, stderr = self.run_update_check(self.action_argv())
 
         self.assertEqual(code, 1)
         self.assertIn("Failed to grok 1 package(s):", stderr)
-        self.assertIn("mingw-w64-x86_64-libfoo: export diff failed:", stderr)
+        self.assertIn("mingw-w64-ucrt-x86_64-libfoo: export diff failed:", stderr)
 
 
 class ModuleEntrypointTests(unittest.TestCase):

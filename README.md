@@ -105,9 +105,9 @@ Compares two specific package archives for a given package. Use `@PKG@` as a pla
 
 ```shell
 python -m grokker -e ucrt64 -v compare_urls \
-  -p mingw-w64-ucrt64-x86_64-libfoo \
+  -p mingw-w64-ucrt-x86_64-libfoo \
   @PKG@ \
-  https://example.invalid/mingw-w64-ucrt64-x86_64-libfoo-2.0.0-1-any.pkg.tar.zst
+  https://example.invalid/mingw-w64-ucrt-x86_64-libfoo-2.0.0-1-any.pkg.tar.zst
 ```
 
 > [!TIP]
@@ -135,7 +135,7 @@ Find packages importing specific removed symbols from a DLL using a local mirror
 
 ```shell
 python -m grokker -e ucrt64 -l /srv/msys2-mirror search \
-  -p mingw-w64-ucrt64-x86_64-foo \
+  -p mingw-w64-ucrt-x86_64-foo \
   -d libfoo-1.dll \
   foo_old_init foo_deprecated_call
 ```

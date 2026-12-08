@@ -119,7 +119,7 @@ class FakePkg:
     name: str
     base: str = ""
     filename: str = ""
-    files: list[str] = field(default_factory=lambda: ["mingw64/bin/app.exe"])
+    files: list[str] = field(default_factory=lambda: ["ucrt64/bin/app.exe"])
     rdepends_make: list[str] = field(default_factory=list)
     requiredby: list[str] = field(default_factory=list)
     db: FakeDB = field(default_factory=FakeDB)
@@ -171,11 +171,11 @@ class DiffPackageExportsRegressionTests(unittest.TestCase):
     def test_no_removed_exports_returns_empty(self) -> None:
         old_pkg = write_pkg_archive(
             self.tmpdir / "old.pkg.tar.zst",
-            {"mingw64/bin/libfoo-1.dll": make_fake_pe(exports=["foo_a", "foo_b"])},
+            {"ucrt64/bin/libfoo-1.dll": make_fake_pe(exports=["foo_a", "foo_b"])},
         )
         new_pkg = write_pkg_archive(
             self.tmpdir / "new.pkg.tar.zst",
-            {"mingw64/bin/libfoo-1.dll": make_fake_pe(exports=["foo_a", "foo_b", "foo_c"])},
+            {"ucrt64/bin/libfoo-1.dll": make_fake_pe(exports=["foo_a", "foo_b", "foo_c"])},
         )
 
         diff = abi_diff.diff_package_exports(old_pkg.as_uri(), new_pkg.as_uri())
@@ -184,11 +184,11 @@ class DiffPackageExportsRegressionTests(unittest.TestCase):
     def test_detects_removed_symbols(self) -> None:
         old_pkg = write_pkg_archive(
             self.tmpdir / "old.pkg.tar.zst",
-            {"mingw64/bin/LibFoo-1.dll": make_fake_pe(exports=["foo_keep", "foo_gone_1", "foo_gone_2"])},
+            {"ucrt64/bin/LibFoo-1.dll": make_fake_pe(exports=["foo_keep", "foo_gone_1", "foo_gone_2"])},
         )
         new_pkg = write_pkg_archive(
             self.tmpdir / "new.pkg.tar.zst",
-            {"mingw64/bin/LibFoo-1.dll": make_fake_pe(exports=["foo_keep"])},
+            {"ucrt64/bin/LibFoo-1.dll": make_fake_pe(exports=["foo_keep"])},
         )
 
         diff = abi_diff.diff_package_exports(old_pkg.as_uri(), new_pkg.as_uri())
@@ -197,11 +197,11 @@ class DiffPackageExportsRegressionTests(unittest.TestCase):
     def test_detects_removed_or_soname_bumped_dll(self) -> None:
         old_pkg = write_pkg_archive(
             self.tmpdir / "old.pkg.tar.zst",
-            {"mingw64/bin/libfoo-1.dll": make_fake_pe(exports=["foo_a"])},
+            {"ucrt64/bin/libfoo-1.dll": make_fake_pe(exports=["foo_a"])},
         )
         new_pkg = write_pkg_archive(
             self.tmpdir / "new.pkg.tar.zst",
-            {"mingw64/bin/libfoo-2.dll": make_fake_pe(exports=["foo_a"])},
+            {"ucrt64/bin/libfoo-2.dll": make_fake_pe(exports=["foo_a"])},
         )
 
         diff = abi_diff.diff_package_exports(old_pkg.as_uri(), new_pkg.as_uri())
@@ -211,18 +211,18 @@ class DiffPackageExportsRegressionTests(unittest.TestCase):
         old_pkg = write_pkg_archive(
             self.tmpdir / "old.pkg.tar.xz",
             {
-                "mingw64/bin/libbar.dll": make_fake_pe(exports=["bar_old", "bar_ok"]),
-                "mingw64/bin/fake.dll": b"not actually a PE binary",
-                "mingw64/bin/no_exports.dll": make_fake_pe(exports=None),
-                "mingw64/share/doc/readme.txt": b"docs",
+                "ucrt64/bin/libbar.dll": make_fake_pe(exports=["bar_old", "bar_ok"]),
+                "ucrt64/bin/fake.dll": b"not actually a PE binary",
+                "ucrt64/bin/no_exports.dll": make_fake_pe(exports=None),
+                "ucrt64/share/doc/readme.txt": b"docs",
             },
             fmt="xz",
         )
         new_pkg = write_pkg_archive(
             self.tmpdir / "new.pkg.tar.xz",
             {
-                "mingw64/bin/libbar.dll": make_fake_pe(exports=["bar_ok"]),
-                "mingw64/bin/no_exports.dll": make_fake_pe(exports=None),
+                "ucrt64/bin/libbar.dll": make_fake_pe(exports=["bar_ok"]),
+                "ucrt64/bin/no_exports.dll": make_fake_pe(exports=None),
             },
             fmt="xz",
         )
@@ -233,11 +233,11 @@ class DiffPackageExportsRegressionTests(unittest.TestCase):
     def test_diff_over_http(self) -> None:
         write_pkg_archive(
             self.tmpdir / "old.pkg.tar.zst",
-            {"mingw64/bin/libnet.dll": make_fake_pe(exports=["net_v1", "net_v2"])},
+            {"ucrt64/bin/libnet.dll": make_fake_pe(exports=["net_v1", "net_v2"])},
         )
         write_pkg_archive(
             self.tmpdir / "new.pkg.tar.zst",
-            {"mingw64/bin/libnet.dll": make_fake_pe(exports=["net_v2"])},
+            {"ucrt64/bin/libnet.dll": make_fake_pe(exports=["net_v2"])},
         )
 
         server, base_url = start_file_server(self.tmpdir)
@@ -264,30 +264,30 @@ class ProblematicImportSearcherRegressionTests(unittest.TestCase):
     def test_matches_whole_removed_dll_case_insensitively(self) -> None:
         pkg = FakePkg(
             name="app",
-            files=["mingw64/bin/app.exe"],
+            files=["ucrt64/bin/app.exe"],
         )
         assert pkg.filename is not None
         write_pkg_archive(
             self.tmpdir / pkg.filename,
-            {"mingw64/bin/app.exe": make_fake_pe(imports={"LIBFOO-1.DLL": ["any_symbol"]})},
+            {"ucrt64/bin/app.exe": make_fake_pe(imports={"LIBFOO-1.DLL": ["any_symbol"]})},
         )
 
         searcher = scanner.ProblematicImportSearcher({b"libfoo-1.dll": set()}, local_mirror=str(self.tmpdir))
         self.assertIs(searcher(pkg), pkg)
 
     def test_matches_specific_removed_symbol_and_ignores_unrelated_symbols(self) -> None:
-        hit_pkg = FakePkg(name="hit", files=["mingw64/bin/hit.exe"])
-        miss_pkg = FakePkg(name="miss", files=["mingw64/bin/miss.exe"])
+        hit_pkg = FakePkg(name="hit", files=["ucrt64/bin/hit.exe"])
+        miss_pkg = FakePkg(name="miss", files=["ucrt64/bin/miss.exe"])
 
         assert hit_pkg.filename is not None
         write_pkg_archive(
             self.tmpdir / hit_pkg.filename,
-            {"mingw64/bin/hit.exe": make_fake_pe(imports={"libfoo-1.dll": ["foo_keep", "foo_removed"]})},
+            {"ucrt64/bin/hit.exe": make_fake_pe(imports={"libfoo-1.dll": ["foo_keep", "foo_removed"]})},
         )
         assert miss_pkg.filename is not None
         write_pkg_archive(
             self.tmpdir / miss_pkg.filename,
-            {"mingw64/bin/miss.exe": make_fake_pe(imports={"libfoo-1.dll": ["foo_keep"]})},
+            {"ucrt64/bin/miss.exe": make_fake_pe(imports={"libfoo-1.dll": ["foo_keep"]})},
         )
 
         searcher = scanner.ProblematicImportSearcher({b"libfoo-1.dll": {b"foo_removed"}}, local_mirror=str(self.tmpdir))
@@ -298,7 +298,7 @@ class ProblematicImportSearcherRegressionTests(unittest.TestCase):
         # Archive intentionally does not exist on disk; searcher must skip it.
         pkg = FakePkg(
             name="docs-only",
-            files=["mingw64/share/doc/manual.html", "mingw64/include/foo.h"],
+            files=["ucrt64/share/doc/manual.html", "ucrt64/include/foo.h"],
         )
         searcher = scanner.ProblematicImportSearcher({b"libfoo-1.dll": set()}, local_mirror=str(self.tmpdir))
         self.assertIsNone(searcher(pkg))
@@ -306,7 +306,7 @@ class ProblematicImportSearcherRegressionTests(unittest.TestCase):
     def test_scans_all_supported_pe_extensions(self) -> None:
         for ext in (".dll", ".exe", ".pyd", ".so", ".oct"):
             with self.subTest(ext=ext):
-                member = f"mingw64/lib/mod{ext}"
+                member = f"ucrt64/lib/mod{ext}"
                 pkg = FakePkg(name=f"pkg-{ext[1:]}", files=[member])
                 assert pkg.filename is not None
                 write_pkg_archive(
@@ -321,25 +321,25 @@ class ProblematicImportSearcherRegressionTests(unittest.TestCase):
     def test_ignores_invalid_pe_files_and_continues_scanning(self) -> None:
         pkg = FakePkg(
             name="mixed",
-            files=["mingw64/bin/corrupt.dll", "mingw64/bin/real.exe"],
+            files=["ucrt64/bin/corrupt.dll", "ucrt64/bin/real.exe"],
         )
         assert pkg.filename is not None
         write_pkg_archive(
             self.tmpdir / pkg.filename,
             {
-                "mingw64/bin/corrupt.dll": b"not a PE",
-                "mingw64/bin/real.exe": make_fake_pe(imports={"libfoo.dll": ["bad_sym"]}),
+                "ucrt64/bin/corrupt.dll": b"not a PE",
+                "ucrt64/bin/real.exe": make_fake_pe(imports={"libfoo.dll": ["bad_sym"]}),
             },
         )
         searcher = scanner.ProblematicImportSearcher({b"libfoo.dll": {b"bad_sym"}}, local_mirror=str(self.tmpdir))
         self.assertIs(searcher(pkg), pkg)
 
     def test_prefers_artifact_override_even_if_old_sync_db_had_no_pe_files(self) -> None:
-        pkg = FakePkg(name="updated-pkg", files=["mingw64/share/readme.txt"])
+        pkg = FakePkg(name="updated-pkg", files=["ucrt64/share/readme.txt"])
         assert pkg.filename is not None
         artifact_path = write_pkg_archive(
             self.tmpdir / "artifacts" / pkg.filename,
-            {"mingw64/bin/new.exe": make_fake_pe(imports={"libfoo.dll": ["removed_sym"]})},
+            {"ucrt64/bin/new.exe": make_fake_pe(imports={"libfoo.dll": ["removed_sym"]})},
         )
         searcher = scanner.ProblematicImportSearcher(
             {b"libfoo.dll": {b"removed_sym"}},
@@ -355,13 +355,13 @@ class ProblematicImportSearcherRegressionTests(unittest.TestCase):
 
         pkg = FakePkg(
             name="remote-app",
-            files=["mingw64/bin/app.exe"],
+            files=["ucrt64/bin/app.exe"],
             db=FakeDB(url=base_url),
         )
         assert pkg.filename is not None
         write_pkg_archive(
             self.tmpdir / pkg.filename,
-            {"mingw64/bin/app.exe": make_fake_pe(imports={"libfoo.dll": ["boom"]})},
+            {"ucrt64/bin/app.exe": make_fake_pe(imports={"libfoo.dll": ["boom"]})},
         )
 
         searcher = scanner.ProblematicImportSearcher({b"libfoo.dll": {b"boom"}})
@@ -461,47 +461,47 @@ class CLIRegressionTests(unittest.TestCase):
         pe_patcher.start()
         self.addCleanup(pe_patcher.stop)
 
-        self.mirror_repo_dir = self.tmpdir / "mirror" / "mingw" / "mingw64"
+        self.mirror_repo_dir = self.tmpdir / "mirror" / "mingw" / "ucrt64"
         self.mirror_repo_dir.mkdir(parents=True)
 
         self.lib_pkg = FakePkg(
-            name="mingw-w64-x86_64-libfoo",
+            name="mingw-w64-ucrt-x86_64-libfoo",
             base="mingw-w64-libfoo",
-            filename="mingw-w64-x86_64-libfoo-1.0-1-any.pkg.tar.zst",
-            files=["mingw64/bin/libfoo-1.dll"],
+            filename="mingw-w64-ucrt-x86_64-libfoo-1.0-1-any.pkg.tar.zst",
+            files=["ucrt64/bin/libfoo-1.dll"],
             requiredby=[
-                "mingw-w64-x86_64-consumer-hit",
-                "mingw-w64-x86_64-consumer-ok",
+                "mingw-w64-ucrt-x86_64-consumer-hit",
+                "mingw-w64-ucrt-x86_64-consumer-ok",
             ],
         )
         self.hit_pkg = FakePkg(
-            name="mingw-w64-x86_64-consumer-hit",
+            name="mingw-w64-ucrt-x86_64-consumer-hit",
             base="mingw-w64-consumer-hit",
-            filename="mingw-w64-x86_64-consumer-hit-1.0-1-any.pkg.tar.zst",
-            files=["mingw64/bin/hit.exe"],
+            filename="mingw-w64-ucrt-x86_64-consumer-hit-1.0-1-any.pkg.tar.zst",
+            files=["ucrt64/bin/hit.exe"],
         )
         self.ok_pkg = FakePkg(
-            name="mingw-w64-x86_64-consumer-ok",
+            name="mingw-w64-ucrt-x86_64-consumer-ok",
             base="mingw-w64-consumer-ok",
-            filename="mingw-w64-x86_64-consumer-ok-1.0-1-any.pkg.tar.zst",
-            files=["mingw64/bin/ok.exe"],
+            filename="mingw-w64-ucrt-x86_64-consumer-ok-1.0-1-any.pkg.tar.zst",
+            files=["ucrt64/bin/ok.exe"],
         )
         self.repo = FakeRepo([self.lib_pkg, self.hit_pkg, self.ok_pkg])
 
         assert self.lib_pkg.filename is not None
         write_pkg_archive(
             self.mirror_repo_dir / self.lib_pkg.filename,
-            {"mingw64/bin/libfoo-1.dll": make_fake_pe(exports=["foo_keep", "foo_removed"])},
+            {"ucrt64/bin/libfoo-1.dll": make_fake_pe(exports=["foo_keep", "foo_removed"])},
         )
         assert self.hit_pkg.filename is not None
         write_pkg_archive(
             self.mirror_repo_dir / self.hit_pkg.filename,
-            {"mingw64/bin/hit.exe": make_fake_pe(imports={"libfoo-1.dll": ["foo_removed"]})},
+            {"ucrt64/bin/hit.exe": make_fake_pe(imports={"libfoo-1.dll": ["foo_removed"]})},
         )
         assert self.ok_pkg.filename is not None
         write_pkg_archive(
             self.mirror_repo_dir / self.ok_pkg.filename,
-            {"mingw64/bin/ok.exe": make_fake_pe(imports={"libfoo-1.dll": ["foo_keep"]})},
+            {"ucrt64/bin/ok.exe": make_fake_pe(imports={"libfoo-1.dll": ["foo_keep"]})},
         )
 
     def _run_cli(self, argv: list[str]) -> tuple[int, str, str]:
@@ -525,12 +525,12 @@ class CLIRegressionTests(unittest.TestCase):
         code, stdout, _stderr = self._run_cli(
             [
                 "-e",
-                "mingw64",
+                "ucrt64",
                 "-l",
                 str(self.tmpdir / "mirror"),
                 "search",
                 "-p",
-                "mingw-w64-x86_64-libfoo",
+                "mingw-w64-ucrt-x86_64-libfoo",
                 "-d",
                 "libfoo-1.dll",
                 "foo_removed",
@@ -543,12 +543,12 @@ class CLIRegressionTests(unittest.TestCase):
         code, stdout, _stderr = self._run_cli(
             [
                 "-e",
-                "mingw64",
+                "ucrt64",
                 "-l",
                 str(self.tmpdir / "mirror"),
                 "search",
                 "-p",
-                "mingw-w64-x86_64-libfoo",
+                "mingw-w64-ucrt-x86_64-libfoo",
                 "-d",
                 "LibFoo-1.dll",
             ],
@@ -564,12 +564,12 @@ class CLIRegressionTests(unittest.TestCase):
             [
                 "--fail-on-rebuild",
                 "-e",
-                "mingw64",
+                "ucrt64",
                 "-l",
                 str(self.tmpdir / "mirror"),
                 "search",
                 "-p",
-                "mingw-w64-x86_64-libfoo",
+                "mingw-w64-ucrt-x86_64-libfoo",
                 "-d",
                 "libfoo-1.dll",
                 "foo_removed",
@@ -581,14 +581,14 @@ class CLIRegressionTests(unittest.TestCase):
     def test_artifact_dir_cli(self) -> None:
         artifact_dir = self.tmpdir / "artifacts"
         write_pkg_archive(
-            artifact_dir / "mingw-w64-x86_64-libfoo-2.0-1-any.pkg.tar.zst",
-            {"mingw64/bin/libfoo-1.dll": make_fake_pe(exports=["foo_keep"])},
+            artifact_dir / "mingw-w64-ucrt-x86_64-libfoo-2.0-1-any.pkg.tar.zst",
+            {"ucrt64/bin/libfoo-1.dll": make_fake_pe(exports=["foo_keep"])},
         )
 
         code, stdout, stderr = self._run_cli(
             [
                 "-e",
-                "mingw64",
+                "ucrt64",
                 "-l",
                 str(self.tmpdir / "mirror"),
                 "artifact_dir",
@@ -600,19 +600,19 @@ class CLIRegressionTests(unittest.TestCase):
 
     def test_compare_urls_cli_with_pkg_placeholder(self) -> None:
         new_pkg = write_pkg_archive(
-            self.tmpdir / "mingw-w64-x86_64-libfoo-2.0-1-any.pkg.tar.zst",
-            {"mingw64/bin/libfoo-1.dll": make_fake_pe(exports=["foo_keep"])},
+            self.tmpdir / "mingw-w64-ucrt-x86_64-libfoo-2.0-1-any.pkg.tar.zst",
+            {"ucrt64/bin/libfoo-1.dll": make_fake_pe(exports=["foo_keep"])},
         )
 
         code, stdout, stderr = self._run_cli(
             [
                 "-e",
-                "mingw64",
+                "ucrt64",
                 "-l",
                 str(self.tmpdir / "mirror"),
                 "compare_urls",
                 "-p",
-                "mingw-w64-x86_64-libfoo",
+                "mingw-w64-ucrt-x86_64-libfoo",
                 "@PKG@",
                 new_pkg.as_uri(),
             ],

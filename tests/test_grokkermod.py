@@ -56,7 +56,7 @@ class FakeHTTPResponse:
 
 @dataclass
 class FakeDB:
-    url: str = "https://mirror.example/mingw64"
+    url: str = "https://mirror.example/ucrt64"
 
 
 @dataclass
@@ -64,7 +64,7 @@ class FakePkg:
     name: str
     base: str = ""
     filename: str = ""
-    files: list[str] = field(default_factory=lambda: ["mingw64/bin/app.exe"])
+    files: list[str] = field(default_factory=lambda: ["ucrt64/bin/app.exe"])
     rdepends_make: list[str] = field(default_factory=list)
     requiredby: list[str] = field(default_factory=list)
     db: FakeDB = field(default_factory=FakeDB)
@@ -201,7 +201,7 @@ class DownloadToTempfileTests(unittest.TestCase):
 
 class ArchiveAndExportsTests(unittest.TestCase):
     def test_exports_for_package_reads_zstd_tar_via_stdlib(self) -> None:
-        archive = make_tar_zst({"mingw64/bin/not_a_pe.dll": b"not a valid PE"})
+        archive = make_tar_zst({"ucrt64/bin/not_a_pe.dll": b"not a valid PE"})
         exports = pe_inspect.exports_for_package(io.BytesIO(archive))
         self.assertEqual(exports, {})
 
@@ -214,7 +214,7 @@ class ArchiveAndExportsTests(unittest.TestCase):
     @mock.patch("grokker.repo.urlopen")
     def test_retries_corrupt_remote_archive_then_succeeds(self, mock_urlopen: mock.MagicMock) -> None:
         mock_sleep = patch_sleep(self)
-        good_archive = make_tar_zst({"mingw64/bin/not_a_pe.exe": b"not a valid PE"})
+        good_archive = make_tar_zst({"ucrt64/bin/not_a_pe.exe": b"not a valid PE"})
         truncated_archive = good_archive[: len(good_archive) // 2]
 
         mock_urlopen.side_effect = [
@@ -702,8 +702,8 @@ class ProblematicImportSearcherFastPathTests(unittest.TestCase):
         hit_pe = make_pe([(b"libfoo.dll", [b"gone_sym"])], pe64=True)
         miss_pe = make_pe([(b"libfoo.dll", [b"kept_sym"])], pe64=True)
 
-        hit_archive = make_tar_zst({"mingw64/bin/app.exe": hit_pe})
-        miss_archive = make_tar_zst({"mingw64/bin/app.exe": miss_pe})
+        hit_archive = make_tar_zst({"ucrt64/bin/app.exe": hit_pe})
+        miss_archive = make_tar_zst({"ucrt64/bin/app.exe": miss_pe})
         mock_urlopen.side_effect = [
             FakeHTTPResponse([hit_archive]),
             FakeHTTPResponse([miss_archive]),
@@ -726,7 +726,7 @@ class ProblematicImportSearcherFastPathTests(unittest.TestCase):
         self, mock_urlopen: mock.MagicMock
     ) -> None:
         hit_pe = make_pe([(b"libfoo.dll", [b"gone_sym"])], pe64=True)
-        archive = make_tar_zst({"mingw64/bin/app.exe": hit_pe})
+        archive = make_tar_zst({"ucrt64/bin/app.exe": hit_pe})
         mock_urlopen.return_value = FakeHTTPResponse([archive])
 
         searcher = scanner.ProblematicImportSearcher({b"libfoo.dll": {b"gone_sym"}})
@@ -749,7 +749,7 @@ class ProblematicImportSearcherFastPathTests(unittest.TestCase):
         searcher = scanner.ProblematicImportSearcher({b"libfoo.dll": set()})
         pkg = FakePkg(
             name="docs-only",
-            files=["mingw64/share/", "mingw64/share/doc/readme.txt"],
+            files=["ucrt64/share/", "ucrt64/share/doc/readme.txt"],
         )
 
         self.assertIsNone(searcher(pkg))
@@ -763,17 +763,17 @@ class ProblematicImportSearcherFastPathTests(unittest.TestCase):
         # Archive has clean app.exe + symlink link.dll first, then an unlisted bad.dll later.
         archive = make_tar_zst_entries(
             [
-                ("./mingw64/bin/app.exe", clean_pe, None),
-                ("./mingw64/lib/link.dll", None, "../bin/app.exe"),
-                ("./mingw64/share/unlisted_bad.dll", bad_pe, None),
+                ("./ucrt64/bin/app.exe", clean_pe, None),
+                ("./ucrt64/lib/link.dll", None, "../bin/app.exe"),
+                ("./ucrt64/share/unlisted_bad.dll", bad_pe, None),
             ]
         )
         pkg = FakePkg(
             name="early-exit-pkg",
             files=[
-                "mingw64/bin/app.exe",
-                "mingw64/lib/link.dll",
-                "mingw64/share/doc.txt",
+                "ucrt64/bin/app.exe",
+                "ucrt64/lib/link.dll",
+                "ucrt64/share/doc.txt",
             ],
         )
 
@@ -800,8 +800,8 @@ class ProblematicImportSearcherFastPathTests(unittest.TestCase):
 
         good_archive = make_tar_zst(
             {
-                "mingw64/bin/first.dll": clean_pe,
-                "mingw64/bin/second.dll": bad_pe,
+                "ucrt64/bin/first.dll": clean_pe,
+                "ucrt64/bin/second.dll": bad_pe,
             }
         )
         truncated_archive = good_archive[: len(good_archive) // 2]
@@ -814,7 +814,7 @@ class ProblematicImportSearcherFastPathTests(unittest.TestCase):
         searcher = scanner.ProblematicImportSearcher({b"libfoo.dll": {b"gone_sym"}})
         pkg = FakePkg(
             name="retry-pkg",
-            files=["mingw64/bin/first.dll", "mingw64/bin/second.dll"],
+            files=["ucrt64/bin/first.dll", "ucrt64/bin/second.dll"],
         )
 
         self.assertIs(searcher(pkg), pkg)
