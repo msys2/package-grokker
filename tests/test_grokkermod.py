@@ -49,17 +49,17 @@ class FakeDB:
 @dataclass
 class FakePkg:
     name: str
-    base: str | None = None
-    filename: str | None = None
+    base: str = ""
+    filename: str = ""
     files: list[str] = field(default_factory=lambda: ["mingw64/bin/app.exe"])
     rdepends_make: list[str] = field(default_factory=list)
     requiredby: list[str] = field(default_factory=list)
     db: FakeDB = field(default_factory=FakeDB)
 
     def __post_init__(self):
-        if self.base is None:
+        if not self.base:
             self.base = self.name
-        if self.filename is None:
+        if not self.filename:
             self.filename = f"{self.name}-1.0-1-any.pkg.tar.zst"
 
     def compute_rdepends(self, kind: str) -> list[str]:
@@ -234,6 +234,19 @@ class ArchiveAndExportsTests(unittest.TestCase):
         self.assertIn(f"after {grokkermod.DEFAULT_TAR_RETRIES} attempts", str(ctx.exception))
         self.assertEqual(mock_urlopen.call_count, grokkermod.DEFAULT_TAR_RETRIES)
         self.assertEqual(mock_sleep.call_count, grokkermod.DEFAULT_TAR_RETRIES - 1)
+
+
+class SearcherImmutabilityTests(unittest.TestCase):
+    def test_problem_dlls_is_a_frozen_snapshot_of_the_input(self) -> None:
+        symbols = {b"gone_sym"}
+        source = {b"libfoo.dll": symbols}
+        searcher = grokkermod.ProblematicImportSearcher(source)
+
+        symbols.add(b"added_later")
+        source[b"libbar.dll"] = set()
+
+        self.assertEqual(dict(searcher.problem_dlls), {b"libfoo.dll": frozenset({b"gone_sym"})})
+        self.assertIsInstance(searcher.problem_dlls[b"libfoo.dll"], frozenset)
 
 
 class DependencyTreeTests(unittest.TestCase):
