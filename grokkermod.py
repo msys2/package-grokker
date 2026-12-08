@@ -1,23 +1,14 @@
 from __future__ import annotations
 
 import concurrent.futures
-import http.client
 import os
-import random
 import sys
-import tarfile
-import tempfile
 import time
-import urllib.error
 from collections.abc import Mapping
-from compression.zstd import ZstdError
-from contextlib import closing, contextmanager
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlparse
-from urllib.request import urlopen
-
-import pacdb
 
 from grokker.archive import PE_FILE_EXTENSIONS, _is_pe_filename, _open_tar, iter_pe_binaries
 from grokker.pe_inspect import (
@@ -28,42 +19,53 @@ from grokker.pe_inspect import (
     has_problematic_import,
     pefile_set_max_import_symbols,
 )
+from grokker.repo import (
+    ARCHIVE_ERRORS,
+    DEFAULT_DOWNLOAD_RETRIES,
+    DEFAULT_MAX_DOWNLOAD_TIME,
+    DEFAULT_TAR_RETRIES,
+    DEFAULT_TIMEOUT,
+    DOWNLOAD_CHUNK_SIZE,
+    REPO_OPEN_ERRORS,
+    RETRYABLE_HTTP_STATUSES,
+    IncompleteDownloadError,
+    PackageGrokError,
+    _backoff_delay,
+    _format_exception,
+    _is_retryable_error,
+    _open_url,
+    download_to_tempfile,
+    open_repo,
+)
 
 __all__ = [
+    "ARCHIVE_ERRORS",
+    "DEFAULT_DOWNLOAD_RETRIES",
+    "DEFAULT_MAX_DOWNLOAD_TIME",
+    "DEFAULT_TAR_RETRIES",
+    "DEFAULT_TIMEOUT",
+    "DOWNLOAD_CHUNK_SIZE",
     "PE_FILE_EXTENSIONS",
+    "REPO_OPEN_ERRORS",
+    "RETRYABLE_HTTP_STATUSES",
+    "IncompleteDownloadError",
+    "PackageGrokError",
+    "_backoff_delay",
     "_descriptor_imports_any_symbol",
     "_emit_pe_warnings",
+    "_format_exception",
     "_has_problematic_import_fast",
     "_is_pe_filename",
+    "_is_retryable_error",
     "_open_tar",
+    "_open_url",
+    "download_to_tempfile",
     "exports_for_package",
+    "open_repo",
     "pefile_set_max_import_symbols",
 ]
 
 DEFAULT_MAX_WORKERS = 8
-DEFAULT_TIMEOUT = 30
-DEFAULT_DOWNLOAD_RETRIES = 4
-DEFAULT_MAX_DOWNLOAD_TIME = 300.0  # 5 minutes per attempt
-DEFAULT_TAR_RETRIES = 3
-DOWNLOAD_CHUNK_SIZE = 256 * 1024
-
-RETRYABLE_HTTP_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
-ARCHIVE_ERRORS = (tarfile.TarError, ZstdError, EOFError)
-REPO_OPEN_ERRORS = (
-    OSError,
-    http.client.HTTPException,
-    KeyError,
-    ValueError,
-    *ARCHIVE_ERRORS,
-)
-
-
-class PackageGrokError(RuntimeError):
-    pass
-
-
-class IncompleteDownloadError(OSError):
-    pass
 
 
 @dataclass
@@ -72,130 +74,14 @@ class PackageFailure:
     reason: str
 
 
-def _backoff_delay(attempt: int, base: float = 1.0) -> float:
-    return base * (2 ** (attempt - 1)) + random.uniform(0, 0.5)
-
-
 def _escape_gha_data(value: str) -> str:
     return value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-
-
-def _format_exception(exc: BaseException) -> str:
-    if isinstance(exc, (PackageGrokError, IncompleteDownloadError)):
-        return str(exc)
-    if isinstance(exc, urllib.error.HTTPError):
-        return f"HTTP {exc.code} {exc.reason}"
-    if isinstance(exc, urllib.error.URLError):
-        return str(exc.reason)
-    msg = str(exc)
-    return f"{type(exc).__name__}: {msg}" if msg else type(exc).__name__
-
-
-def _is_retryable_error(exc: BaseException) -> bool:
-    if isinstance(exc, urllib.error.HTTPError):
-        return exc.code in RETRYABLE_HTTP_STATUSES
-    return isinstance(
-        exc,
-        (
-            IncompleteDownloadError,
-            urllib.error.URLError,
-            http.client.HTTPException,
-            TimeoutError,
-            OSError,
-        ),
-    )
 
 
 def emit_error(message: str) -> None:
     print(f"ERROR: {message}", file=sys.stderr)
     if os.environ.get("GITHUB_ACTIONS") == "true":
         print(f"::error::{_escape_gha_data(message)}")
-
-
-@contextmanager
-def download_to_tempfile(
-    url: str,
-    *,
-    retries: int = DEFAULT_DOWNLOAD_RETRIES,
-    timeout: int = DEFAULT_TIMEOUT,
-    max_download_time: float = DEFAULT_MAX_DOWNLOAD_TIME,
-    backoff: float = 1.0,
-):
-    for attempt in range(1, retries + 1):
-        with tempfile.TemporaryFile() as tmp:
-            try:
-                deadline = time.monotonic() + max_download_time
-                with urlopen(url, timeout=timeout) as resp:
-                    content_length_hdr = (
-                        None if resp.headers.get("Content-Encoding") else resp.headers.get("Content-Length")
-                    )
-                    expected_size = (
-                        int(content_length_hdr) if content_length_hdr and content_length_hdr.isdigit() else None
-                    )
-
-                    bytes_read = 0
-                    while chunk := resp.read(DOWNLOAD_CHUNK_SIZE):
-                        tmp.write(chunk)
-                        bytes_read += len(chunk)
-                        if time.monotonic() > deadline:
-                            raise IncompleteDownloadError(
-                                f"download timed out after {max_download_time:.0f}s ({bytes_read} bytes read)"
-                            )
-
-                if expected_size is not None and bytes_read != expected_size:
-                    raise IncompleteDownloadError(f"download truncated: got {bytes_read}/{expected_size} bytes")
-                if bytes_read == 0:
-                    raise IncompleteDownloadError("empty response body")
-
-                tmp.seek(0)
-            except (OSError, http.client.HTTPException) as exc:
-                if attempt >= retries or not _is_retryable_error(exc):
-                    suffix = f" (after {attempt} attempts)" if attempt > 1 else ""
-                    raise PackageGrokError(f"{_format_exception(exc)}{suffix}") from exc
-            else:
-                yield tmp
-                return
-
-        time.sleep(_backoff_delay(attempt, backoff))
-
-
-def _open_url(
-    url: str,
-    *,
-    retries: int = DEFAULT_DOWNLOAD_RETRIES,
-    timeout: int = DEFAULT_TIMEOUT,
-):
-    if urlparse(url).scheme in ("http", "https"):
-        return download_to_tempfile(url, retries=retries, timeout=timeout)
-    try:
-        return urlopen(url)
-    except (urllib.error.URLError, OSError) as exc:
-        raise PackageGrokError(_format_exception(exc)) from exc
-
-
-def open_repo(
-    repo_name: str,
-    local_mirror: str | os.PathLike[str] | None = None,
-) -> tuple[pacdb.Database, Path | None]:
-    resolved_mirror: Path | None = None
-    try:
-        if local_mirror is not None:
-            base = Path(local_mirror).resolve()
-            if repo_name == "msys":
-                resolved_mirror = base / repo_name / "x86_64"
-            else:
-                resolved_mirror = base / "mingw" / repo_name
-            repo = pacdb.Database(
-                repo_name,
-                filename=str(resolved_mirror / f"{repo_name}.files"),
-            )
-        elif repo_name == "msys":
-            repo = pacdb.msys_db_by_arch("x86_64", "files")
-        else:
-            repo = pacdb.mingw_db_by_name(repo_name, "files")
-    except REPO_OPEN_ERRORS as exc:
-        raise PackageGrokError(_format_exception(exc)) from exc
-    return repo, resolved_mirror
 
 
 def report_failures(failures: list[PackageFailure]) -> None:
