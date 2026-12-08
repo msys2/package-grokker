@@ -171,7 +171,7 @@ class DiffPackageExportsRegressionTests(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.tmpdir = Path(self._tmp.name)
 
-        pe_patcher = mock.patch("grokkermod.pefile.PE", FakePE)
+        pe_patcher = mock.patch("grokker.pe_inspect.pefile.PE", FakePE)
         pe_patcher.start()
         self.addCleanup(pe_patcher.stop)
 
@@ -264,7 +264,7 @@ class ProblematicImportSearcherRegressionTests(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.tmpdir = Path(self._tmp.name)
 
-        pe_patcher = mock.patch("grokkermod.pefile.PE", FakePE)
+        pe_patcher = mock.patch("grokker.pe_inspect.pefile.PE", FakePE)
         pe_patcher.start()
         self.addCleanup(pe_patcher.stop)
 
@@ -466,7 +466,7 @@ class CLIRegressionTests(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.tmpdir = Path(self._tmp.name)
 
-        pe_patcher = mock.patch("grokkermod.pefile.PE", FakePE)
+        pe_patcher = mock.patch("grokker.pe_inspect.pefile.PE", FakePE)
         pe_patcher.start()
         self.addCleanup(pe_patcher.stop)
 

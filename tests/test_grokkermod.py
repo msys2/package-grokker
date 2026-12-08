@@ -19,6 +19,7 @@ from unittest import mock
 import pefile
 
 import grokkermod
+from grokker import pe_inspect
 
 
 class FakeHTTPResponse:
@@ -704,7 +705,7 @@ class ProblematicImportSearcherFastPathTests(unittest.TestCase):
         pkg = FakePkg(name="fallback-pkg")
 
         with (
-            mock.patch.object(grokkermod, "_has_problematic_import_fast", return_value=None),
+            mock.patch.object(pe_inspect, "_has_problematic_import_fast", return_value=None),
             mock.patch.object(
                 pefile.PE,
                 "parse_data_directories",

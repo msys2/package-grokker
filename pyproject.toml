@@ -35,9 +35,7 @@ exclude = [
 ]
 
 [tool.hatch.build.targets.wheel]
-only-include = ["grokkermod.py"]
-# after refactor:
-# packages = ["grokker"]
+only-include = ["grokkermod.py", "grokker"]
 
 [tool.pytest]
 # Automatically show extra test info
