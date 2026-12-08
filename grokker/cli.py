@@ -24,6 +24,26 @@ EXIT_FAILED = 1
 EXIT_REBUILD_NEEDED = 2
 
 
+def _ascii_bytes(text: str) -> bytes:
+    try:
+        return text.encode("ascii")
+    except UnicodeEncodeError:
+        raise argparse.ArgumentTypeError(f"must be ASCII: {text!r}") from None
+
+
+def dll_spec(text: str) -> tuple[bytes, tuple[bytes, ...]]:
+    """Parse `NAME` or `NAME:SYM1,SYM2` into (lowercase dll name, symbols); no symbols means the whole DLL."""
+    name, has_symbols, symbol_list = text.partition(":")
+    if not name:
+        raise argparse.ArgumentTypeError(f"missing DLL name in {text!r}")
+
+    symbols = tuple(_ascii_bytes(s) for s in symbol_list.split(",") if s) if has_symbols else ()
+    if has_symbols and not symbols:
+        raise argparse.ArgumentTypeError(f"no symbols after ':' in {text!r}")
+
+    return _ascii_bytes(name).lower(), symbols
+
+
 @dataclass
 class ScanPlan:
     """What to look for (`removed`), starting from which packages, and which local artifacts replace repo builds."""
@@ -67,9 +87,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--dll",
         required=True,
         action="append",
-        help="dll(s) from which problematic symbols are imported",
+        type=dll_spec,
+        metavar="DLL[:SYM1,SYM2]",
+        help="dll from which problematic symbols are imported, optionally with its own symbol list; repeatable",
     )
-    sub.add_argument("symbol", nargs="*", help="problematic symbol(s); if omitted, any import of the DLL(s) matches")
+    sub.add_argument(
+        "symbol",
+        nargs="*",
+        type=_ascii_bytes,
+        help="problematic symbol(s) for every -d DLL given without its own list; if omitted, any import matches",
+    )
 
     return parser
 
@@ -142,11 +169,11 @@ def plan_artifact_dir(
 
 
 def plan_search(options: argparse.Namespace) -> ScanPlan:
-    symbols = [sym.encode("ascii") for sym in options.symbol]
-    # No symbols given: an empty set means any import of the DLL matches.
-    removed = RemovedExports({dll.encode("ascii").lower(): symbols for dll in options.dll})
+    shared_symbols: list[bytes] = options.symbol
+    # An empty symbol set means any import of the DLL matches.
+    parts = [RemovedExports({dll: own_symbols or shared_symbols}) for dll, own_symbols in options.dll]
 
-    return ScanPlan(removed=removed, start_packages=[options.package])
+    return ScanPlan(removed=RemovedExports.combine(parts), start_packages=[options.package])
 
 
 def run(options: argparse.Namespace, plan: ScanPlan, repo: PackageRepo[RepoPackage], local_mirror: Path | None) -> int:

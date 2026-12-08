@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import io
 import subprocess
 import sys
@@ -272,6 +273,56 @@ class CliSubcommandTests(unittest.TestCase):
             ["mingw-w64-consumer-hit", "mingw-w64-consumer-ok"],
         )
 
+    def _search(self, *dll_args: str) -> list[str]:
+        code, stdout, stderr = self._run_cli(
+            [
+                "-e",
+                "ucrt64",
+                "-l",
+                str(self.tmpdir / "mirror"),
+                "search",
+                "-p",
+                "mingw-w64-ucrt-x86_64-libfoo",
+                *dll_args,
+            ]
+        )
+        self.assertEqual(code, 0, msg=stderr)
+        return sorted(stdout.strip().splitlines())
+
+    def test_search_dll_with_its_own_symbol_list(self) -> None:
+        self.assertEqual(self._search("-d", "libfoo-1.dll:foo_removed"), ["mingw-w64-consumer-hit"])
+        self.assertEqual(self._search("-d", "libfoo-1.dll:foo_keep"), ["mingw-w64-consumer-ok"])
+        self.assertEqual(
+            self._search("-d", "libfoo-1.dll:foo_keep,foo_removed"), ["mingw-w64-consumer-hit", "mingw-w64-consumer-ok"]
+        )
+
+    def test_search_each_dll_keeps_its_own_symbols(self) -> None:
+        # foo_removed is only searched in libfoo-1.dll, so the libother.dll entry must not widen it
+        self.assertEqual(
+            self._search("-d", "libfoo-1.dll:foo_removed", "-d", "libother.dll:foo_keep"),
+            ["mingw-w64-consumer-hit"],
+        )
+
+    def test_search_bare_dll_next_to_one_with_symbols_still_matches_any_import(self) -> None:
+        self.assertEqual(
+            self._search("-d", "libfoo-1.dll", "-d", "libother.dll:something"),
+            ["mingw-w64-consumer-hit", "mingw-w64-consumer-ok"],
+        )
+
+    def test_search_positional_symbols_apply_only_to_dlls_without_their_own_list(self) -> None:
+        # Positional foo_keep goes to libfoo-1.dll (no list); libother.dll keeps its own
+        self.assertEqual(
+            self._search("-d", "libfoo-1.dll", "-d", "libother.dll:foo_removed", "foo_keep"),
+            ["mingw-w64-consumer-ok"],
+        )
+
+    def test_search_dll_with_own_list_ignores_positional_symbols(self) -> None:
+        # foo_removed is positional, but libfoo-1.dll has its own list (foo_keep), so only the consumer of foo_keep matches
+        self.assertEqual(
+            self._search("-d", "libfoo-1.dll:foo_keep", "foo_removed"),
+            ["mingw-w64-consumer-ok"],
+        )
+
     def test_search_cli_can_opt_in_to_failing_on_matches(self) -> None:
         code, _stdout, stderr = self._run_cli(
             [
@@ -332,6 +383,24 @@ class CliSubcommandTests(unittest.TestCase):
         )
         self.assertEqual(code, 2, msg=f"stderr:\n{stderr}\nstdout:\n{stdout}")
         self.assertEqual(stdout.strip().splitlines(), ["mingw-w64-consumer-hit"])
+
+
+class DllSpecTests(unittest.TestCase):
+    def test_bare_name_means_whole_dll_and_is_lowercased(self) -> None:
+        self.assertEqual(cli.dll_spec("LibFoo-1.DLL"), (b"libfoo-1.dll", ()))
+
+    def test_symbols_are_comma_separated_and_keep_their_case(self) -> None:
+        self.assertEqual(cli.dll_spec("LibFoo.dll:Foo_Init,foo_exit"), (b"libfoo.dll", (b"Foo_Init", b"foo_exit")))
+
+    def test_rejects_missing_name_missing_symbols_and_non_ascii(self) -> None:
+        for bad in (":sym", "libfoo.dll:", "libfoo.dll:,", "libfoo.dll:zażółć", "łib.dll"):
+            with self.subTest(bad=bad), self.assertRaises(argparse.ArgumentTypeError):
+                cli.dll_spec(bad)
+
+    def test_invalid_spec_is_a_usage_error_exit_2(self) -> None:
+        with self.assertRaises(SystemExit) as ctx, mock.patch.object(sys, "stderr", io.StringIO()):
+            cli.main(["search", "-p", "pkg", "-d", "libfoo.dll:"])
+        self.assertEqual(ctx.exception.code, 2)
 
 
 if __name__ == "__main__":
