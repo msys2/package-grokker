@@ -1,89 +1,44 @@
 from __future__ import annotations
 
 import argparse
-import os
 import sys
-from collections.abc import Generator
-from contextlib import contextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
 
-from grokker.abi_diff import diff_package_exports, merge_problem_dll_symbols
-from grokker.models import PackageFailure
-from grokker.repo import PackageGrokError, open_repo
-from grokker.scanner import ProblematicImportSearcher, grok_dependency_tree
+from grokker.abi_diff import removed_exports
+from grokker.errors import PackageError
+from grokker.models import PackageFailure, PackageRepo, RemovedExports, RepoPackage
+from grokker.repo import open_repo, package_url
+from grokker.reporting import (
+    emit_error,
+    log_group,
+    print_removed_exports,
+    report_failures,
+    report_rebuilds_needed,
+)
+from grokker.scanner import ImportScanner, find_affected_pkgbases
 
-REBUILD_ERROR_PREVIEW_LIMIT = 20
-
-
-def _escape_gha_data(value: str) -> str:
-    return value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-
-
-def emit_error(message: str) -> None:
-    print(f"ERROR: {message}", file=sys.stderr)
-    if os.environ.get("GITHUB_ACTIONS") == "true":
-        print(f"::error::{_escape_gha_data(message)}")
-
-
-def report_failures(failures: list[PackageFailure]) -> None:
-    if not failures:
-        return
-
-    is_gha = os.environ.get("GITHUB_ACTIONS") == "true"
-    sorted_failures = sorted(failures, key=lambda f: f.package)
-
-    print(
-        f"\nFailed to grok {len(sorted_failures)} package(s):",
-        file=sys.stderr,
-    )
-    for failure in sorted_failures:
-        print(f"  - {failure.package}: {failure.reason}", file=sys.stderr)
-        if is_gha:
-            msg = _escape_gha_data(f"Failed to grok {failure.package}: {failure.reason}")
-            print(f"::error::{msg}")
+# Exit codes are part of the action.yml contract
+EXIT_OK = 0
+EXIT_FAILED = 1
+EXIT_REBUILD_NEEDED = 2
 
 
-@contextmanager
-def gha_group(title: str) -> Generator[None]:
-    is_gha = os.environ.get("GITHUB_ACTIONS") == "true"
-    if is_gha:
-        print(f"::group::{title}")
-    else:
-        print(f"=== {title} ===")
-    try:
-        yield
-    finally:
-        if is_gha:
-            print("::endgroup::")
+@dataclass
+class ScanPlan:
+    """What to look for (`removed`), starting from which packages, and which local artifacts replace repo builds."""
+
+    removed: RemovedExports = field(default_factory=RemovedExports)
+    start_packages: list[str] = field(default_factory=list)
+    artifacts: dict[str, Path] | None = None
+    failures: list[PackageFailure] = field(default_factory=list)
 
 
-def print_removed_symbols(problem_dll_symbols: dict[bytes, set[bytes]]) -> None:
-    if not problem_dll_symbols:
-        print("(none)")
-        return
-
-    for dll in sorted(problem_dll_symbols):
-        dll_name = dll.decode("ascii", errors="replace")
-        symbols = problem_dll_symbols[dll]
-        if not symbols:
-            print(f"{dll_name}: <entire DLL removed>")
-        else:
-            print(f"{dll_name} ({len(symbols)} removed symbol(s)):")
-            for sym in sorted(symbols):
-                print(f"  {sym.decode('ascii', errors='replace')}")
-
-
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="package-grokker", description="Search packages for problematic imports")
     parser.add_argument("-e", "--repo", default="ucrt64", help="pacman repo name to search")
     parser.add_argument("-l", "--local-mirror", type=Path, help="root directory of local mirror")
-    parser.add_argument(
-        "-v",
-        "--verbose",
-        action="count",
-        default=0,
-        help="output additional information",
-    )
+    parser.add_argument("-v", "--verbose", action="count", default=0, help="output additional information")
     parser.add_argument(
         "--fail-on-rebuild",
         action=argparse.BooleanOptionalAction,
@@ -116,110 +71,138 @@ def main(argv: list[str] | None = None) -> int:
     )
     sub.add_argument("symbol", nargs="*", help="problematic symbol(s); if omitted, any import of the DLL(s) matches")
 
-    options = parser.parse_args(argv)
-    if options.fail_on_rebuild is None:
-        options.fail_on_rebuild = options.cmd != "search"
+    return parser
+
+
+def _warn_unknown_package(name: str) -> None:
+    print(f"WARNING: package does not exist in sync db: {name}, skipping", file=sys.stderr)
+
+
+def plan_compare_urls(
+    options: argparse.Namespace, repo: PackageRepo[RepoPackage], local_mirror: Path | None
+) -> ScanPlan | None:
+    """None when `@PKG@` names a package missing from the sync db: nothing to compare, not an error."""
+    plan = ScanPlan(start_packages=[options.package])
+    urls: list[str] = list(options.url)
+
+    for i, url in enumerate(urls):
+        if url == "@PKG@":
+            pkg = repo.get_pkg(options.package)
+
+            if pkg is None:
+                _warn_unknown_package(options.package)
+                return None
+
+            urls[i] = package_url(pkg, local_mirror)
 
     try:
-        repo, local_mirror = open_repo(options.repo, options.local_mirror)
-    except PackageGrokError as exc:
-        emit_error(f"Failed to open repo '{options.repo}': {exc}")
-        return 1
+        plan.removed = removed_exports(urls[0], urls[1], verbose=options.verbose)
+    except PackageError as exc:
+        plan.failures.append(PackageFailure(options.package, str(exc)))
 
-    artifacts: dict[str, Path] | None = None
-    failures: list[PackageFailure] = []
-    problem_dll_symbols: dict[bytes, set[bytes]] = {}
-    packages: list[str] = []
+    return plan
 
-    if options.cmd == "compare_urls":
-        packages = [options.package]
-        for i, url in enumerate(options.url):
-            if url == "@PKG@":
-                pkg = repo.get_pkg(options.package)
-                if pkg is None:
-                    print(
-                        f"WARNING: package does not exist in sync db: {options.package}, skipping",
-                        file=sys.stderr,
-                    )
-                    return 0
 
-                if local_mirror is not None:
-                    options.url[i] = (local_mirror / pkg.filename).as_uri()
-                else:
-                    options.url[i] = f"{pkg.db.url}/{pkg.filename}"
+def plan_artifact_dir(
+    options: argparse.Namespace, repo: PackageRepo[RepoPackage], local_mirror: Path | None
+) -> ScanPlan:
+    artifacts: dict[str, Path] = {}
+    plan = ScanPlan(artifacts=artifacts)
+    removed_parts: list[RemovedExports] = []
+
+    for artifact in sorted(options.dir.glob("*.pkg.tar.*")):
+        if artifact.suffix == ".sig":
+            continue
+
+        pkgname = artifact.name.rsplit("-", 3)[0]
+        pkg = repo.get_pkg(pkgname)
+
+        if pkg is None:
+            _warn_unknown_package(pkgname)
+            continue
+
+        artifacts[pkgname] = artifact
 
         try:
-            problem_dll_symbols = diff_package_exports(*options.url, verbose=options.verbose)
-        except PackageGrokError as exc:
-            failures.append(PackageFailure(options.package, str(exc)))
-    elif options.cmd == "artifact_dir":
-        if not options.dir.is_dir():
-            parser.error("dir does not exist or is not a directory")
-        artifacts = {}
-        for f in sorted(options.dir.glob("*.pkg.tar.*")):
-            if f.suffix == ".sig":
-                continue
-            pkgname = f.name.rsplit("-", 3)[0]
-            pkg = repo.get_pkg(pkgname)
-            if pkg is None:
-                print(
-                    f"WARNING: package does not exist in sync db: {pkgname}, skipping",
-                    file=sys.stderr,
-                )
-                continue
-            artifacts[pkgname] = f
+            removed = removed_exports(
+                package_url(pkg, local_mirror), artifact.resolve().as_uri(), verbose=options.verbose
+            )
+        except PackageError as exc:
+            plan.failures.append(PackageFailure(pkgname, f"export diff failed: {exc}"))
+            continue
 
-            if local_mirror is not None:
-                old_url = (local_mirror / pkg.filename).as_uri()
-            else:
-                old_url = f"{pkg.db.url}/{pkg.filename}"
+        # Rebuilds that remove nothing must not widen the scan to every reverse dependency.
+        if removed:
+            plan.start_packages.append(pkgname)
+            removed_parts.append(removed)
 
-            new_url = f.resolve().as_uri()
-            try:
-                diff = diff_package_exports(old_url, new_url, verbose=options.verbose)
-            except PackageGrokError as exc:
-                failures.append(PackageFailure(pkgname, f"export diff failed: {exc}"))
-                continue
+    plan.removed = RemovedExports.combine(removed_parts)
 
-            if diff:
-                packages.append(pkgname)
-                merge_problem_dll_symbols(problem_dll_symbols, diff)
-    elif options.cmd == "search":
-        packages = [options.package]
-        symbols = {sym.encode("ascii") for sym in options.symbol}
-        # An empty symbol set means the whole DLL counts as removed.
-        problem_dll_symbols = {dll.encode("ascii").lower(): set(symbols) for dll in options.dll}
+    return plan
 
+
+def plan_search(options: argparse.Namespace) -> ScanPlan:
+    symbols = [sym.encode("ascii") for sym in options.symbol]
+    # No symbols given: an empty set means any import of the DLL matches.
+    removed = RemovedExports({dll.encode("ascii").lower(): symbols for dll in options.dll})
+
+    return ScanPlan(removed=removed, start_packages=[options.package])
+
+
+def run(options: argparse.Namespace, plan: ScanPlan, repo: PackageRepo[RepoPackage], local_mirror: Path | None) -> int:
     if options.verbose:
-        with gha_group("Removed DLLs/Symbols"):
-            print_removed_symbols(problem_dll_symbols)
+        with log_group("Removed DLLs/Symbols"):
+            print_removed_exports(plan.removed)
 
     affected_pkgbases: list[str] = []
-    if problem_dll_symbols:
-        package_handler = ProblematicImportSearcher(
-            problem_dll_symbols,
-            local_mirror,
-            artifacts,
-            verbose=options.verbose,
-        )
-
-        for pkgbase in grok_dependency_tree(repo, packages, package_handler, failures=failures):
+    if plan.removed:
+        scanner = ImportScanner(plan.removed, local_mirror, plan.artifacts, verbose=options.verbose)
+        for pkgbase in find_affected_pkgbases(repo, plan.start_packages, scanner, failures=plan.failures):
             if options.verbose and not affected_pkgbases:
                 print()
             print(pkgbase)
             affected_pkgbases.append(pkgbase)
 
     if affected_pkgbases and options.fail_on_rebuild:
-        shown = ", ".join(affected_pkgbases[:REBUILD_ERROR_PREVIEW_LIMIT])
-        if len(affected_pkgbases) > REBUILD_ERROR_PREVIEW_LIMIT:
-            shown += f", ... (+{len(affected_pkgbases) - REBUILD_ERROR_PREVIEW_LIMIT} more)"
-        emit_error(f"{len(affected_pkgbases)} package(s) need rebuilding in '{options.repo}': {shown}")
+        report_rebuilds_needed(affected_pkgbases, options.repo)
 
-    if failures:
-        report_failures(failures)
-        return 1
+    if plan.failures:
+        report_failures(plan.failures)
+        return EXIT_FAILED
 
     if affected_pkgbases and options.fail_on_rebuild:
-        return 2
+        return EXIT_REBUILD_NEEDED
 
-    return 0
+    return EXIT_OK
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    options = parser.parse_args(argv)
+
+    if options.fail_on_rebuild is None:
+        options.fail_on_rebuild = options.cmd != "search"
+
+    try:
+        repo, local_mirror = open_repo(options.repo, options.local_mirror)
+    except PackageError as exc:
+        emit_error(f"Failed to open repo '{options.repo}': {exc}")
+        return EXIT_FAILED
+
+    plan: ScanPlan | None
+    match options.cmd:
+        case "compare_urls":
+            plan = plan_compare_urls(options, repo, local_mirror)
+        case "artifact_dir":
+            if not options.dir.is_dir():
+                parser.error("dir does not exist or is not a directory")
+            plan = plan_artifact_dir(options, repo, local_mirror)
+        case "search":
+            plan = plan_search(options)
+        case _:
+            raise AssertionError(f"unhandled subcommand: {options.cmd}")
+
+    if plan is None:
+        return EXIT_OK
+
+    return run(options, plan, repo, local_mirror)
