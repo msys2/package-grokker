@@ -17,10 +17,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+import grokkermod
 import pacdb
 import pefile
-
-import grokkermod
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:

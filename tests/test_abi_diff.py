@@ -3,10 +3,10 @@ from __future__ import annotations
 import unittest
 from unittest import mock
 
+from grokker import cli, scanner
+
 from test_cli_compat import CliHarness
 from test_regressions import make_fake_pe, write_pkg_archive
-
-import grokkermod
 
 NEW_LIBFOO = "mingw64/bin/libfoo-1.dll"
 
@@ -16,7 +16,7 @@ class AbiDiffGateTests(CliHarness):
 
     def run_and_capture_scan(self) -> tuple[int, str, mock.MagicMock]:
         with mock.patch.object(
-            grokkermod, "ProblematicImportSearcher", wraps=grokkermod.ProblematicImportSearcher
+            cli, "ProblematicImportSearcher", wraps=scanner.ProblematicImportSearcher
         ) as searcher_cls:
             code, stdout, _stderr = self.run_update_check(self.action_argv())
         return code, stdout, searcher_cls

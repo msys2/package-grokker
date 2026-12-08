@@ -16,9 +16,8 @@ from email.message import Message
 from pathlib import Path
 from unittest import mock
 
-import pefile
-
 import grokkermod
+import pefile
 from grokker import pe_inspect
 
 

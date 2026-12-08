@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 import pacdb
+
 from test_regressions import FakePE, FakePkg, FakeRepo, make_fake_pe, write_pkg_archive
 
 REPO_ROOT = Path(__file__).resolve().parent.parent

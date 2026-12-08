@@ -45,8 +45,7 @@ testpaths = ["tests"]
 
 [tool.ruff]
 line-length = 120
-# after refactor
-# src = ["grokker", "tests"]
+src = ["grokker", "tests"]
 
 [tool.ruff.lint]
 extend-select = [
