@@ -107,7 +107,7 @@ Installing the package also provides a `package-grokker` command that is equival
 
 * `-e`, `--repo` - pacman repository name to search (default: `ucrt64`; e.g. `ucrt64`, `clang64`, `clangarm64`, `msys`)
 * `-l`, `--local-mirror` - root directory of a local MSYS2 mirror (`<mirror>/msys/x86_64` for `msys`, `<mirror>/mingw/<repo>` otherwise)
-* `-v`, `--verbose` - repeatable; `-v` prints removed DLLs and symbols, `-vv` also prints `pefile` parse warnings to `stderr`
+* `-v`, `--verbose` - repeatable; `-v` prints removed DLLs and, for each, its first and last 3 removed symbols (the full list is in the `--json-report` file), `-vv` also prints `pefile` parse warnings to `stderr`
 * `--fail-on-rebuild`, `--no-fail-on-rebuild` - emit an error and exit with status 2 when reverse dependencies need rebuilding (enabled by default, except for `search`)
 * `--explain` - after the scan, print to `stderr` which binary of each flagged package imports which removed DLL or symbols. `stdout` and the exit code are unchanged
 * `--json-report PATH` - also write the removed exports, flagged packages (with the importing binary and what it imports) and failures to `PATH` as JSON. `stdout`, `stderr` and the exit code are unchanged

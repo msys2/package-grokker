@@ -8,6 +8,8 @@ from contextlib import contextmanager
 from grokker.models import Finding, ImportMatch, PackageFailure, RemovedExports
 
 REBUILD_ERROR_PREVIEW_LIMIT = 20
+# Symbols shown at each end of a DLL's removed list; the full list is in the JSON report
+REMOVED_SYMBOLS_SHOWN_PER_END = 3
 
 
 def _is_github_actions() -> bool:
@@ -100,5 +102,16 @@ def print_removed_exports(removed: RemovedExports) -> None:
         else:
             print(f"{dll_name} ({len(symbols)} removed symbol(s)):")
 
-            for sym in sorted(symbols):
-                print(f"  {sym.decode('ascii', errors='replace')}")
+            names = [sym.decode("ascii", errors="replace") for sym in sorted(symbols)]
+            hidden = len(names) - 2 * REMOVED_SYMBOLS_SHOWN_PER_END
+
+            # Hiding one symbol saves nothing: the "... (1 more)" line is as long as the symbol.
+            if hidden >= 2:
+                names = [
+                    *names[:REMOVED_SYMBOLS_SHOWN_PER_END],
+                    f"... ({hidden} more)",
+                    *names[-REMOVED_SYMBOLS_SHOWN_PER_END:],
+                ]
+
+            for name in names:
+                print(f"  {name}")
