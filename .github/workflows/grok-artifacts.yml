@@ -30,16 +30,19 @@ permissions: {}
 
 jobs:
   package-grokker:
+    name: Grok artifacts
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout workflow repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ inputs.workflow-repository }}
           ref: ${{ inputs.workflow-ref }}
           persist-credentials: false
 
-      - id: workaround
+      - name: Read artifact error setting
+        id: workaround
         run: |
           echo "continue-on-artifact-error=${INPUTS_CONTINUE_ON_ARTIFACT_ERROR}" >> "$GITHUB_OUTPUT"
         env:

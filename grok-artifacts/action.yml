@@ -22,17 +22,20 @@ runs:
   using: 'composite'
   steps:
     # https://github.com/python/cpython/issues/121109
-    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+    - name: Set up Python
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
       with:
         python-version: '3.15t'
 
     - name: Install stuff
       shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
       run: |
         echo "::group::Install stuff"
         python -m venv --system-site-packages grokker_venv
         . grokker_venv/bin/activate
-        pip install --retries 5 --timeout 30 '${{ github.action_path }}/..'
+        pip install --retries 5 --timeout 30 "${ACTION_PATH}/.."
         deactivate
         echo "::endgroup::"
 
