@@ -41,7 +41,9 @@ jobs:
 
       - id: workaround
         run: |
-          echo 'continue-on-artifact-error=${{ inputs.continue-on-artifact-error }}' >> $GITHUB_OUTPUT
+          echo "continue-on-artifact-error=${INPUTS_CONTINUE_ON_ARTIFACT_ERROR}" >> "$GITHUB_OUTPUT"
+        env:
+          INPUTS_CONTINUE_ON_ARTIFACT_ERROR: ${{ inputs.continue-on-artifact-error }}
 
       - name: Download artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
