@@ -65,6 +65,64 @@ class RemovedExportsDiffTests(unittest.TestCase):
         diff = abi_diff.removed_exports(old_pkg.as_uri(), new_pkg.as_uri())
         self.assertEqual(diff, RemovedExports({b"libfoo-1.dll": ()}))
 
+    def _diff(self, old: dict[str, bytes], new: dict[str, bytes]) -> RemovedExports:
+        old_pkg = write_pkg_archive(self.tmpdir / "old.pkg.tar.zst", old)
+        new_pkg = write_pkg_archive(self.tmpdir / "new.pkg.tar.zst", new)
+        return abi_diff.removed_exports(old_pkg.as_uri(), new_pkg.as_uri())
+
+    def test_dll_that_only_moved_directory_is_not_removed(self) -> None:
+        # zsh 5.9.2 -> 5.9.3: the version is in the plugin directory name
+        diff = self._diff(
+            {"ucrt64/lib/zsh/5.9.2/zle.dll": make_fake_pe(exports=["zle_a", "zle_b"])},
+            {"ucrt64/lib/zsh/5.9.3/zle.dll": make_fake_pe(exports=["zle_a", "zle_b"])},
+        )
+        self.assertFalse(diff)
+
+    def test_renamed_dll_is_still_removed_while_moved_ones_are_not(self) -> None:
+        diff = self._diff(
+            {
+                "ucrt64/bin/msys-zsh-5.9.2.dll": make_fake_pe(exports=["a"]),
+                "ucrt64/lib/zsh/5.9.2/zle.dll": make_fake_pe(exports=["z"]),
+                "ucrt64/lib/zsh/5.9.2/complete.dll": make_fake_pe(exports=["c"]),
+            },
+            {
+                "ucrt64/bin/msys-zsh-5.9.3.dll": make_fake_pe(exports=["a"]),
+                "ucrt64/lib/zsh/5.9.3/zle.dll": make_fake_pe(exports=["z"]),
+                "ucrt64/lib/zsh/5.9.3/complete.dll": make_fake_pe(exports=["c"]),
+            },
+        )
+        self.assertEqual(diff, RemovedExports({b"msys-zsh-5.9.2.dll": ()}))
+
+    def test_symbols_removed_from_a_moved_dll_are_still_reported(self) -> None:
+        diff = self._diff(
+            {"ucrt64/lib/p/1.0/plugin.dll": make_fake_pe(exports=["keep", "gone"])},
+            {"ucrt64/lib/p/2.0/plugin.dll": make_fake_pe(exports=["keep"])},
+        )
+        self.assertEqual(diff, RemovedExports({b"plugin.dll": {b"gone"}}))
+
+    def test_name_match_ignores_case(self) -> None:
+        diff = self._diff(
+            {"ucrt64/bin/LibFoo.DLL": make_fake_pe(exports=["a"])},
+            {"ucrt64/lib/libfoo.dll": make_fake_pe(exports=["a"])},
+        )
+        self.assertFalse(diff)
+
+    def test_same_name_in_two_directories_is_merged(self) -> None:
+        # Imports resolve by name only, so a symbol still exported by any same-named DLL is not lost.
+        old = {"ucrt64/bin/x.dll": make_fake_pe(exports=["a"]), "ucrt64/lib/x.dll": make_fake_pe(exports=["b"])}
+        new = {"ucrt64/lib/x.dll": make_fake_pe(exports=["a", "b"])}
+        self.assertFalse(self._diff(old, new))
+
+        gone = self._diff(old, {"ucrt64/lib/x.dll": make_fake_pe(exports=["a"])})
+        self.assertEqual(gone, RemovedExports({b"x.dll": {b"b"}}))
+
+    def test_removed_exe_without_exports_is_still_ignored_when_it_moves_nowhere(self) -> None:
+        diff = self._diff(
+            {"ucrt64/bin/tool.exe": make_fake_pe(exports=None), "ucrt64/bin/libfoo.dll": make_fake_pe(exports=["a"])},
+            {"ucrt64/bin/libfoo.dll": make_fake_pe(exports=["a"])},
+        )
+        self.assertFalse(diff)
+
     def test_handles_xz_archives_and_non_pe_files(self) -> None:
         old_pkg = write_pkg_archive(
             self.tmpdir / "old.pkg.tar.xz",

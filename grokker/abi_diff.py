@@ -16,19 +16,30 @@ def _exports_for_url(url: str, *, verbose: int = 0) -> dict[str, set[bytes]]:
     return read_archive(read, remote=is_remote_url(url))
 
 
+def _exports_by_file_name(exports: dict[str, set[bytes]]) -> dict[bytes, set[bytes]]:
+    """Merge per-path exports into per-file-name exports, since imports are resolved by file name."""
+    by_name: dict[bytes, set[bytes]] = {}
+    for member, symbols in exports.items():
+        name = PurePosixPath(member).name.encode("ascii", errors="replace").lower()
+        by_name.setdefault(name, set()).update(symbols)
+    return by_name
+
+
 def removed_exports(old_url: str, new_url: str, *, verbose: int = 0) -> RemovedExports:
-    """DLLs and symbols that the old package build provided and the new one does not."""
-    old_exports = _exports_for_url(old_url, verbose=verbose)
-    new_exports = _exports_for_url(new_url, verbose=verbose)
+    """DLLs and symbols that the old package build provided and the new one does not.
+
+    Compared by file name, not path: a DLL that only moved (e.g. a version directory in its path) is not removed.
+    """
+    old_exports = _exports_by_file_name(_exports_for_url(old_url, verbose=verbose))
+    new_exports = _exports_by_file_name(_exports_for_url(new_url, verbose=verbose))
 
     removed: list[RemovedExports] = []
-    for member, symbols in old_exports.items():
-        dll_name = PurePosixPath(member).name.encode("ascii", errors="replace").lower()
-        if member not in new_exports:
+    for name, symbols in old_exports.items():
+        if name not in new_exports:
             # A vanished CLI .exe that exported nothing cannot break anyone.
-            if not symbols and not member.lower().endswith(".dll"):
+            if not symbols and not name.endswith(b".dll"):
                 continue
-            removed.append(RemovedExports({dll_name: ()}))
-        elif gone := symbols - new_exports[member]:
-            removed.append(RemovedExports({dll_name: gone}))
+            removed.append(RemovedExports({name: ()}))
+        elif gone := symbols - new_exports[name]:
+            removed.append(RemovedExports({name: gone}))
     return RemovedExports.combine(removed)

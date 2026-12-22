@@ -1,4 +1,4 @@
-# Package Grokker
+*k*# Package Grokker
 
 Package Grokker inspects MSYS2 and MinGW pacman packages to find reverse dependencies affected by removed DLLs or removed exported symbols.
 It compares PE exports across package versions and scans dependent packages' PE binaries (`.dll`, `.exe`, `.pyd`, `.so`, `.oct`) for broken imports, printing each affected `pkgbase` so maintainers know what needs rebuilding.
@@ -13,6 +13,11 @@ It compares PE exports across package versions and scans dependent packages' PE 
 3. Scans PE import tables concurrently across those dependents and outputs unique affected `pkgbase` names, one per line.
 
 Removed non-`.dll` binaries (such as `.exe`, `.pyd`, `.so`, or `.oct`) that exported no symbols are ignored to avoid unnecessary full-tree scans.
+
+Binaries are matched by file name, not path, because Windows resolves an import by name. A DLL that only moved to another directory (for example a version directory such as `lib/zsh/5.9.2/` becoming `5.9.3/`) is not reported as removed; a renamed one is.
+
+> [!NOTE]
+> Only import tables are inspected. A DLL that is loaded at runtime by a full path (a plugin, for example) is not seen, so moving or renaming one can still break something that grokker does not report.
 
 ## Usage
 
