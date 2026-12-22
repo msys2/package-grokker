@@ -1,4 +1,4 @@
-*k*# Package Grokker
+# Package Grokker
 
 Package Grokker inspects MSYS2 and MinGW pacman packages to find reverse dependencies affected by removed DLLs or removed exported symbols.
 It compares PE exports across package versions and scans dependent packages' PE binaries (`.dll`, `.exe`, `.pyd`, `.so`, `.oct`) for broken imports, printing each affected `pkgbase` so maintainers know what needs rebuilding.
