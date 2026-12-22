@@ -52,6 +52,7 @@ exclude = [
   ".github",
   ".python-version",
   "grok-artifacts",
+  "prek.toml",
   "renovate.json5",
 ]
 
