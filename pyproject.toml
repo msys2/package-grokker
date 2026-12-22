@@ -8,7 +8,7 @@ license = "ISC"
 license-files = ["LICENSE"]
 authors = [{ name = "MSYS2 Team" }]
 maintainers = [{ name = "Michał Korczak" }]
-keywords = ["msys2", "mingw", "pacman", "abi", "dll", "pe", "ci"]
+keywords = ["abi", "ci", "dll", "mingw", "msys2", "pacman", "pe"]
 classifiers = [
   "Development Status :: 4 - Beta",
   "Environment :: Console",
