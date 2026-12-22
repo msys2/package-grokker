@@ -74,8 +74,8 @@ jobs:
     # Manual runs only, from any branch or tag
     if: github.event_name == 'workflow_dispatch' && inputs.index == 'testpypi'
     runs-on: ubuntu-latest
-    # environment:
-    #   name: testpypi
+    environment:
+      name: testpypi
     permissions:
       id-token: write # Trusted publishing: exchanged for a short-lived TestPyPI token
       contents: read # Checkout
@@ -103,8 +103,8 @@ jobs:
     # Only from a tag: pushed (final versions only, see the tag filter) or chosen in a manual run
     if: github.ref_type == 'tag' && (github.event_name == 'push' || inputs.index == 'pypi')
     runs-on: ubuntu-latest
-    # environment:
-    #   name: pypi
+    environment:
+      name: pypi
     permissions:
       id-token: write # Trusted publishing: exchanged for a short-lived PyPI token
       contents: read # Checkout
