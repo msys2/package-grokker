@@ -103,7 +103,7 @@ def find_affected_pkgbases[R: Identified](
         # Check packages that immediately makedepend on the given package
         # https://github.com/jeremyd2019/package-grokker/issues/6
         for pkgname in list(todo):
-            pkg = repo.get_pkg(pkgname)
+            pkg = repo.get_package(pkgname)
             if pkg is None:
                 msg = "package not found in sync database"
                 if failures is not None:
@@ -112,9 +112,9 @@ def find_affected_pkgbases[R: Identified](
                     continue
                 raise PackageError(f"{pkgname}: {msg}")
 
-            for rdep in pkg.compute_rdepends("makedepends"):
+            for rdep in pkg.reverse_depends("makedepends"):
                 if rdep not in makedepend:
-                    rdep_pkg = repo.get_pkg(rdep)
+                    rdep_pkg = repo.get_package(rdep)
                     if rdep_pkg is not None:
                         fut = executor.submit(scan, rdep_pkg)
                         makedepend[rdep] = fut
@@ -123,10 +123,10 @@ def find_affected_pkgbases[R: Identified](
         while todo:
             more: set[str] = set()
             for pkgname in todo:
-                pkg = repo.get_pkg(pkgname)
+                pkg = repo.get_package(pkgname)
                 if pkg is None:
                     continue
-                more.update(rdep for rdep in pkg.compute_requiredby() if rdep not in done and rdep not in todo)
+                more.update(rdep for rdep in pkg.required_by() if rdep not in done and rdep not in todo)
                 if pkgname in makedepend:
                     done[pkgname] = makedepend.pop(pkgname)
                 else:

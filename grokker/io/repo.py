@@ -38,9 +38,9 @@ def open_repo(
                 filename=str(resolved_mirror / f"{repo_name}.files"),
             )
         elif repo_name == "msys":
-            repo = pacdb.msys_db_by_arch("x86_64", "files")
+            repo = pacdb.fetch_msys_db("x86_64", "files")
         else:
-            repo = pacdb.mingw_db_by_name(repo_name, "files")
+            repo = pacdb.fetch_mingw_db(repo_name, "files")
     except REPO_OPEN_ERRORS as exc:
         raise PackageError(format_exception(exc)) from exc
     return repo, resolved_mirror

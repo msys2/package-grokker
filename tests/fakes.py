@@ -75,7 +75,7 @@ class FakeDB(pacdb.Database):
     def __init__(self, url: str | None = "https://mirror.example/ucrt64") -> None:
         self.name = "fake"
         self.url = url
-        self.byname = {}
+        self.by_name = {}
         self._rdepends_index = {}
 
 
@@ -100,14 +100,14 @@ class FakePkg(pacdb.Package):
         self.rdepends_make = list(rdepends_make) if rdepends_make is not None else []
         self.requiredby = list(requiredby) if requiredby is not None else []
 
-    def compute_rdepends(
+    def reverse_depends(
         self,
-        dependattr: str = "depends",
+        kind: pacdb.DependKind = "depends",
         db: Iterable[pacdb.Package] | None = None,
     ) -> list[str]:
-        return list(self.rdepends_make) if dependattr == "makedepends" else []
+        return list(self.rdepends_make) if kind == "makedepends" else []
 
-    def compute_requiredby(self, db: Iterable[pacdb.Package] | None = None) -> list[str]:
+    def required_by(self, db: Iterable[pacdb.Package] | None = None) -> list[str]:
         return list(self.requiredby)
 
 
@@ -115,9 +115,9 @@ class FakeRepo(pacdb.Database):
     def __init__(self, pkgs: list[FakePkg]) -> None:
         self.name = "fake"
         self.url = None
-        self.byname = {}
+        self.by_name = {}
         self._rdepends_index = {}
         self._pkgs = {p.name: p for p in pkgs}
 
-    def get_pkg(self, pkgname: str) -> FakePkg | None:
-        return self._pkgs.get(pkgname)
+    def get_package(self, name: str) -> FakePkg | None:
+        return self._pkgs.get(name)

@@ -127,7 +127,7 @@ def plan_compare_urls(options: argparse.Namespace, repo: pacdb.Database, local_m
 
     for i, url in enumerate(urls):
         if url == "@PKG@":
-            pkg = repo.get_pkg(options.package)
+            pkg = repo.get_package(options.package)
 
             if pkg is None:
                 _warn_unknown_package(options.package)
@@ -153,7 +153,7 @@ def plan_artifact_dir(options: argparse.Namespace, repo: pacdb.Database, local_m
             continue
 
         pkgname = artifact.name.rsplit("-", 3)[0]
-        pkg = repo.get_pkg(pkgname)
+        pkg = repo.get_package(pkgname)
 
         if pkg is None:
             _warn_unknown_package(pkgname)
