@@ -10,17 +10,6 @@ import tarfile
 from compression import zstd
 from pathlib import Path
 
-try:
-    from compression import zstd as _stdlib_zstd
-
-    def _compress_zst(data: bytes) -> bytes:
-        return _stdlib_zstd.compress(data)
-except ImportError:
-    import zstandard
-
-    def _compress_zst(data: bytes) -> bytes:
-        return zstandard.ZstdCompressor().compress(data)
-
 
 def make_pkg_archive(files: dict[str, bytes], fmt: str = "zst") -> bytes:
     tar_buf = io.BytesIO()
@@ -31,7 +20,7 @@ def make_pkg_archive(files: dict[str, bytes], fmt: str = "zst") -> bytes:
             tar.addfile(info, io.BytesIO(data))
     raw_tar = tar_buf.getvalue()
     if fmt == "zst":
-        return _compress_zst(raw_tar)
+        return zstd.compress(raw_tar)
     if fmt == "xz":
         return lzma.compress(raw_tar)
     if fmt == "tar":

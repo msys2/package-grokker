@@ -7,10 +7,12 @@ from contextlib import AbstractContextManager, closing
 from pathlib import Path
 from typing import IO
 
+import pacdb
+
 from grokker.io.download import download_to_tempfile
 from grokker.io.errors import PackageError, format_exception
 from grokker.io.retry import read_archive
-from grokker.models import Finding, Identified, PackageFailure, PackageRepo, RemovedExports, RepoPackage
+from grokker.models import Finding, Identified, PackageFailure, RemovedExports
 from grokker.pe.archive import expected_pe_paths, iter_pe_binaries
 from grokker.pe.imports import find_removed_imports, imports_removed_export
 
@@ -37,19 +39,22 @@ class ImportScanner:
         self.verbose = verbose
         self.explain = explain
 
-    def _is_artifact(self, pkg: RepoPackage) -> bool:
+    def _is_artifact(self, pkg: pacdb.Package) -> bool:
         return bool(self.artifacts and pkg.name in self.artifacts)
 
-    def _open_package(self, pkg: RepoPackage) -> AbstractContextManager[IO[bytes]]:
+    def _open_package(self, pkg: pacdb.Package) -> AbstractContextManager[IO[bytes]]:
         if self.artifacts and pkg.name in self.artifacts:
             return self.artifacts[pkg.name].open("rb")
 
         if self.local_mirror is not None:
             return (self.local_mirror / pkg.filename).open("rb")
 
+        if pkg.db is None or pkg.db.url is None:
+            raise PackageError(f"Package {pkg.name} has no database URL")
+
         return download_to_tempfile(f"{pkg.db.url}/{pkg.filename}")
 
-    def _scan(self, pkg: RepoPackage, expected_pe_files: frozenset[str] | None) -> Finding | None:
+    def _scan(self, pkg: pacdb.Package, expected_pe_files: frozenset[str] | None) -> Finding | None:
         with self._open_package(pkg) as pkgfile, closing(iter_pe_binaries(pkgfile, expected_pe_files)) as members:
             for member_name, data in members:
                 if imports_removed_export(member_name, data, self.removed, self.verbose):
@@ -58,7 +63,7 @@ class ImportScanner:
                     return Finding(pkg.name, pkg.base, member_name, matches)
         return None
 
-    def __call__(self, pkg: RepoPackage) -> Finding | None:
+    def __call__(self, pkg: pacdb.Package) -> Finding | None:
         # Local artifacts are new builds, so the repo's .files list does not describe them: no early exit for those
         expected_pe_files: frozenset[str] | None = None
 
@@ -73,10 +78,10 @@ class ImportScanner:
         return read_archive(lambda: self._scan(pkg, expected_pe_files), remote=is_remote)
 
 
-def find_affected_pkgbases[P: RepoPackage, R: Identified](
-    repo: PackageRepo[P],
+def find_affected_pkgbases[R: Identified](
+    repo: pacdb.Database,
     package: str | Iterable[str],
-    scan: Callable[[P], R | None],
+    scan: Callable[[pacdb.Package], R | None],
     *,
     failures: list[PackageFailure] | None = None,
     max_workers: int = DEFAULT_MAX_WORKERS,

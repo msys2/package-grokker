@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+from collections.abc import Iterable
 from email.message import Message
 from types import SimpleNamespace
 from typing import Self
 
+import pacdb
 import pefile
 
 from builders import FAKE_PE_MAGIC
@@ -70,37 +71,53 @@ class FakeHTTPResponse:
         return False
 
 
-@dataclass
-class FakeDB:
-    url: str = "https://mirror.example/ucrt64"
+class FakeDB(pacdb.Database):
+    def __init__(self, url: str | None = "https://mirror.example/ucrt64") -> None:
+        self.name = "fake"
+        self.url = url
+        self.byname = {}
+        self._rdepends_index = {}
 
 
-@dataclass
-class FakePkg:
-    name: str
-    base: str = ""
-    filename: str = ""
-    files: list[str] = field(default_factory=lambda: ["ucrt64/bin/app.exe"])
-    rdepends_make: list[str] = field(default_factory=list)
-    requiredby: list[str] = field(default_factory=list)
-    db: FakeDB = field(default_factory=FakeDB)
+class FakePkg(pacdb.Package):
+    def __init__(
+        self,
+        name: str,
+        base: str = "",
+        filename: str = "",
+        files: list[str] | None = None,
+        rdepends_make: list[str] | None = None,
+        requiredby: list[str] | None = None,
+        db: pacdb.Database | None = None,
+    ) -> None:
+        entry = {
+            "%NAME%": [name],
+            "%BASE%": [base or name],
+            "%FILENAME%": [filename or f"{name}-1.0-1-any.pkg.tar.zst"],
+            "%FILES%": ["ucrt64/bin/app.exe"] if files is None else list(files),
+        }
+        super().__init__(db if db is not None else FakeDB(), entry)
+        self.rdepends_make = list(rdepends_make) if rdepends_make is not None else []
+        self.requiredby = list(requiredby) if requiredby is not None else []
 
-    def __post_init__(self) -> None:
-        if not self.base:
-            self.base = self.name
-        if not self.filename:
-            self.filename = f"{self.name}-1.0-1-any.pkg.tar.zst"
+    def compute_rdepends(
+        self,
+        dependattr: str = "depends",
+        db: Iterable[pacdb.Package] | None = None,
+    ) -> list[str]:
+        return list(self.rdepends_make) if dependattr == "makedepends" else []
 
-    def compute_rdepends(self, kind: str) -> list[str]:
-        return list(self.rdepends_make) if kind == "makedepends" else []
-
-    def compute_requiredby(self) -> list[str]:
+    def compute_requiredby(self, db: Iterable[pacdb.Package] | None = None) -> list[str]:
         return list(self.requiredby)
 
 
-class FakeRepo:
+class FakeRepo(pacdb.Database):
     def __init__(self, pkgs: list[FakePkg]) -> None:
+        self.name = "fake"
+        self.url = None
+        self.byname = {}
+        self._rdepends_index = {}
         self._pkgs = {p.name: p for p in pkgs}
 
-    def get_pkg(self, name: str) -> FakePkg | None:
-        return self._pkgs.get(name)
+    def get_pkg(self, pkgname: str) -> FakePkg | None:
+        return self._pkgs.get(pkgname)

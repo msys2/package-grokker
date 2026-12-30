@@ -5,11 +5,13 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import pacdb
+
 from grokker.abi_diff import removed_exports
 from grokker.io.errors import PackageError
 from grokker.io.repo import open_repo, package_url
 from grokker.json_report import build_report, write_report
-from grokker.models import Finding, PackageFailure, PackageRepo, RemovedExports, RepoPackage
+from grokker.models import Finding, PackageFailure, RemovedExports
 from grokker.reporting import (
     emit_error,
     log_group,
@@ -118,9 +120,7 @@ def _warn_unknown_package(name: str) -> None:
     print(f"WARNING: package does not exist in sync db: {name}, skipping", file=sys.stderr)
 
 
-def plan_compare_urls(
-    options: argparse.Namespace, repo: PackageRepo[RepoPackage], local_mirror: Path | None
-) -> ScanPlan | None:
+def plan_compare_urls(options: argparse.Namespace, repo: pacdb.Database, local_mirror: Path | None) -> ScanPlan | None:
     """None when `@PKG@` names a package missing from the sync db: nothing to compare, not an error."""
     plan = ScanPlan(start_packages=[options.package])
     urls: list[str] = list(options.url)
@@ -143,9 +143,7 @@ def plan_compare_urls(
     return plan
 
 
-def plan_artifact_dir(
-    options: argparse.Namespace, repo: PackageRepo[RepoPackage], local_mirror: Path | None
-) -> ScanPlan:
+def plan_artifact_dir(options: argparse.Namespace, repo: pacdb.Database, local_mirror: Path | None) -> ScanPlan:
     artifacts: dict[str, Path] = {}
     plan = ScanPlan(artifacts=artifacts)
     removed_parts: list[RemovedExports] = []
@@ -189,7 +187,7 @@ def plan_search(options: argparse.Namespace) -> ScanPlan:
     return ScanPlan(removed=RemovedExports.combine(parts), start_packages=[options.package])
 
 
-def run(options: argparse.Namespace, plan: ScanPlan, repo: PackageRepo[RepoPackage], local_mirror: Path | None) -> int:
+def run(options: argparse.Namespace, plan: ScanPlan, repo: pacdb.Database, local_mirror: Path | None) -> int:
     if options.verbose:
         with log_group("Removed DLLs/Symbols"):
             print_removed_exports(plan.removed)

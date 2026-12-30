@@ -22,7 +22,7 @@ classifiers = [
   "Topic :: Utilities",
 ]
 dependencies = [
-  "pacdb==0.1.0",
+  "pacdb==0.3.0",
   "pefile==2024.8.26",
 ]
 
@@ -98,7 +98,6 @@ possibly-unresolved-reference = "warn"
 
 [tool.uv]
 required-version = ">=0.13.0"
-# enable later, zstandard is fresh on 3.15
 # exclude-newer = "7 days"
 
 [[tool.uv.index]]

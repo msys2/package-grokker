@@ -7,6 +7,7 @@ from collections import Counter
 from pathlib import Path
 from unittest import mock
 
+import pacdb
 import pefile
 
 from builders import make_fake_pe, make_pe, make_tar_zst, make_tar_zst_entries, write_pkg_archive
@@ -314,7 +315,7 @@ class FindAffectedPkgbasesTests(unittest.TestCase):
             ]
         )
 
-        def handler(pkg: FakePkg) -> FakePkg | None:
+        def handler(pkg: pacdb.Package) -> pacdb.Package | None:
             if pkg.name == "bad-dep":
                 raise errors.PackageError("download truncated (after 4 attempts)")
             if pkg.name in ("good-dep", "make-dep"):
@@ -399,7 +400,7 @@ class FindAffectedPkgbasesTraversalTests(unittest.TestCase):
         seen_lock = threading.Lock()
         call_counts: Counter[str] = Counter()
 
-        def handler(pkg: FakePkg) -> FakePkg | None:
+        def handler(pkg: pacdb.Package) -> pacdb.Package | None:
             with seen_lock:
                 call_counts[pkg.name] += 1
             if pkg.name in ("transitive-b", "make-only"):

@@ -7,7 +7,6 @@ from pathlib import Path
 import pacdb
 
 from grokker.io.errors import ARCHIVE_ERRORS, PackageError, format_exception
-from grokker.models import RepoPackage
 
 REPO_OPEN_ERRORS = (
     OSError,
@@ -47,9 +46,12 @@ def open_repo(
     return repo, resolved_mirror
 
 
-def package_url(pkg: RepoPackage, local_mirror: Path | None) -> str:
+def package_url(pkg: pacdb.Package, local_mirror: Path | None) -> str:
     """URL of the repository's current build of `pkg`: the local mirror file if given, else the sync db URL."""
     if local_mirror is not None:
         return (local_mirror / pkg.filename).as_uri()
+
+    if pkg.db is None or pkg.db.url is None:
+        raise PackageError(f"Package {pkg.name} has no database URL")
 
     return f"{pkg.db.url}/{pkg.filename}"
